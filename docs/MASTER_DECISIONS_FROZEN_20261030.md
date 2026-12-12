@@ -16,13 +16,13 @@ Asterion Pilot autonomously plays scheduled Android games in the user's stead, f
 
 ## 2. Game Codex integration
 
-- **Pilot repo:** `Azrazieliz/Asterion-Pilot`; **Codex repo:** `Azrazieliz/Game-Central-Database`.
-- Preserve their separate codebases, application identities, signing and independently managed branches. Develop integrations on a **distinct integration branch in each repo**. Do not merge either app into the other or overwrite unrelated established systems.
+- Asterion Games is a single Android application containing two principal functional divisions: Gameplay and Game Codex. The unified implementation is maintained in `Azrazieliz/Asterion-Games`, preserving the historical Game Codex source, data, functionality and development history.
+- Gameplay and Codex share native computational, intelligence, storage and interface infrastructure while retaining their respective operational and knowledge authorities. Application consolidation must preserve existing account data, knowledge, functionality, security and signing continuity. No destructive migration is authorized by this requirement.
 - Data contract: Game Codex remains the **authority for sourced mechanics, characters, skills, compatibility, and experimental analysis**. Pilot remains the **authority for time-based control, observed state, gameplay actions and verified outcomes**.
 - Game Codex's source-opinion tiers must never become hidden or explicit inputs into independent Codex rankings. Preserve the existing Codex source/normalized/opinion/analysis/personal-account separation.
 - Sync may inform recommendations and planning, **not authorize rare purchases, upgrading, hero grading, or irreversible actions based on uncertain source inference**. Verify actual available account resources in the live game.
 - Global Shoujo Kaisen (**Pilot 26, Attack on Time**) and Japanese 少女廻戦 (**Pilot 22**) are **different accounts** with potentially different rules. Their learned inventories, scheduled tasks and personal roster records are isolated. Generic sourced mechanics may be shared with explicit provenance.
-- Codex currently contains Shoujo Kaisen only. Expand other games later through their own adapters as proven, not by copying Shoujo data.
+- Codex shall comprehensively encompass the supported game portfolio, including NoWorld: False Horizon, through independently validated game-specific knowledge and acquisition mechanisms. Coverage shall develop concurrently according to gameplay, research and analytical requirements, without incorrectly transferring game-specific data or mechanics between games.
 
 ## 3. Shoujo Kaisen / Attack on Time
 
