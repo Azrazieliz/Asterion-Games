@@ -18,6 +18,9 @@ class GameAccessibilityService : AccessibilityService() {
     private val main = Handler(Looper.getMainLooper())
     private val queue = ArrayDeque<GameProfile>()
     private lateinit var brain: Brain
+    private var semantic:SemanticSession?=null
+    private var operationStarted=false
+    private var foregroundSince=0L
     private var generation = 0
     private var active: GameProfile? = null
     private var expiry = 0L
@@ -71,7 +74,11 @@ class GameAccessibilityService : AccessibilityService() {
             }
         }
         if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-            if (!pkg.isNullOrBlank()) lastWindowPackage = pkg
+            if (pkg!=lastWindowPackage) {
+                foregroundSince=System.currentTimeMillis()
+                VisionBus.reset()
+                lastWindowPackage=pkg
+            }
             val now = System.currentTimeMillis()
             if (AutomationControl.running(this) && now - lastRecoveryTime > 20_000 &&
                 getSystemService(KeyguardManager::class.java)?.isKeyguardLocked != true) {
@@ -131,7 +138,21 @@ class GameAccessibilityService : AccessibilityService() {
     private fun startNext() {
         if (!AutomationControl.running(this)) { stopAll(); return }
         if (active != null || queue.isEmpty()) return
-        val p = queue.removeFirst()
+        val p = queue.minByOrNull { profile ->
+            val account=AccountState(this,profile)
+            account.pending(System.currentTimeMillis()).minOfOrNull {
+                account.event(it.optString("event"))?.optLong("end")?:Long.MAX_VALUE
+            }?:Long.MAX_VALUE
+        } ?: return
+        queue.remove(p)
+        val account=AccountState(this,p)
+        operationStarted=account.pending(System.currentTimeMillis()).isNotEmpty()
+        if (!operationStarted && activeGoals(this,p).isEmpty()) {
+            Events.record(this,"No authorized objectives for ${p.title}")
+            startNext()
+            return
+        }
+        semantic=SemanticSession(account)
         if (FailureRecoveryLab.held(this,p.id)) {
             Events.record(this,"${p.title}: review hold, game launch skipped until user clears failed procedure")
             startNext()
@@ -163,7 +184,7 @@ class GameAccessibilityService : AccessibilityService() {
             "Launching and reading game")
         sessionStartedAt = System.currentTimeMillis()
         sessionAccount = GameAccounts.current(this, p).playerId ?: "unverified:${p.id}"
-        val trackingGoals = GoalSettings.get(this,p.id).filter { it.enabled }
+        val trackingGoals = activeGoals(this,p).filter { it.enabled }
         sessionObjectiveSignature = trackingGoals.joinToString("|") { "${it.id}:${it.targetRuns}" }
         val ledger = GoalLedger(this)
         startGoalCounts = trackingGoals.associate { it.id to ledger.read(p.id,it).verifiedRuns }
@@ -195,7 +216,7 @@ class GameAccessibilityService : AccessibilityService() {
                 else p.maxMinutes.toLong() * 60_000L + 10_000L)
             Events.record(this, "Launching ${p.title}")
             main.postDelayed({ if (generation == id) {
-                if (p.adaptive) adapt(p, id) else scripted(p, 0, id)
+                if (p.adaptive || operationStarted) adapt(p, id) else scripted(p, 0, id)
             } }, 5_000)
         } catch (error: Exception) {
             Events.record(this, "${p.title}: Android blocked app launch: ${error.javaClass.simpleName}")
@@ -206,13 +227,14 @@ class GameAccessibilityService : AccessibilityService() {
         if (id != generation) return
         active?.let { game ->
             Events.record(this, "Session ended ${game.title}. VERIFIED goals only: ${brain.summary(game)}")
-            val hasObjectives = GoalSettings.get(this, game.id).any { it.enabled }
-            ScheduledJobs.finished(this, game, hasObjectives && brain.complete(game))
+            val hasObjectives = activeGoals(this,game).isNotEmpty() || operationStarted
+            val completed=hasObjectives && brain.complete(game) && AccountState(this,game).pending(System.currentTimeMillis()).isEmpty()
+            ScheduledJobs.finished(this, game, completed)
             SessionStatus.set(this,game.id,game.title,
-                if (hasObjectives && brain.complete(game))
+                if (completed)
                     SessionStatus.Stage.VERIFIED else SessionStatus.Stage.BLOCKED,
-                if (brain.complete(game)) "Objectives confirmed" else "Unfinished goals remain")
-            val tracked = GoalSettings.get(this,game.id).filter { it.enabled }
+                if (completed) "Objectives confirmed" else "Unfinished goals remain")
+            val tracked = activeGoals(this,game).filter { it.enabled }
             val newlyCompleted = tracked.count { goal ->
                 val start = startGoalCounts[goal.id] ?: 0
                 val now = GoalLedger(this).read(game.id,goal).verifiedRuns
@@ -254,7 +276,7 @@ class GameAccessibilityService : AccessibilityService() {
     }
     private fun adapt(p: GameProfile, id: Int) {
         if (id != generation) return
-        if (System.currentTimeMillis() >= expiry || (p.maxMinutes != 0 && actionCount >= 500)) {
+        if (System.currentTimeMillis() >= expiry) {
             brain.unresolved(p, "Session limit; no verified completion")
             finish(id)
             return
@@ -275,7 +297,8 @@ class GameAccessibilityService : AccessibilityService() {
         wrongAppChecks = 0
         foregroundConfirmed = true
         val live = VisionBus.latest
-        val frame = if (live != null && System.currentTimeMillis() - live.time <= 3_000L) live
+        val frame = if (live != null && live.time>=maxOf(foregroundSince,launchStartedAt) &&
+            System.currentTimeMillis() - live.time in 0..2500) live
             else UiTreePerception.snapshot(rootInActiveWindow, resources.displayMetrics)
         if (frame == null || System.currentTimeMillis() - frame.time > 3_000) {
             if (missingFramesSince == 0L) {
@@ -300,6 +323,32 @@ class GameAccessibilityService : AccessibilityService() {
         lastBefore = null
         if (brain.confirmPending(p, frame)) {
             main.postDelayed({ adapt(p, id) }, 750)
+            return
+        }
+        val account=AccountState(this,p)
+        val objective=account.pending(frame.time).firstOrNull()
+        if(objective!=null) {
+            operationStarted=true
+            val action=semantic?.next(frame,objective)
+            if(action==null) {
+                if(noCandidatesSince==0L) noCandidatesSince=frame.time
+                if(frame.time-noCandidatesSince>90000L) {
+                    Events.record(this,"Unresolved live preconditions: "+objective.getString("id"))
+                    finish(id)
+                } else main.postDelayed({ adapt(p,id) },500)
+                return
+            }
+            if(!account.available(objective,System.currentTimeMillis())) { finish(id); return }
+            noCandidatesSince=0L
+            isDispatching=true
+            actionCount++
+            SessionStatus.set(this,p.id,p.title,SessionStatus.Stage.RUNNING,objective.getString("id"))
+            dispatch(action) { accepted ->
+                if(id==generation) {
+                    isDispatching=false
+                    if(accepted) main.postDelayed({ adapt(p,id) },550) else finish(id)
+                }
+            }
             return
         }
         if (brain.complete(p)) { finish(id); return }
@@ -371,7 +420,14 @@ class GameAccessibilityService : AccessibilityService() {
             finish(id)
             return
         }
+        if(!AutomationControl.running(this) || !currentPackageMatches(p)) { finish(id); return }
         val step = p.actions[index]
+        if(step !is GameAction.Wait) {
+            val observation=VisionBus.latest?.takeIf { it.time>=foregroundSince && System.currentTimeMillis()-it.time in 0..2000 }
+                ?:UiTreePerception.snapshot(rootInActiveWindow,resources.displayMetrics)
+            if(observation==null || observation.texts.isEmpty() || observation.textValues().any(AccountState::unsafe) ||
+                ShoujoKaisenResources.needsStructuredResourceDecision(p.id,observation.textValues())) { finish(id); return }
+        }
         if (step is GameAction.Wait) {
             main.postDelayed({ scripted(p, index + 1, id) }, step.milliseconds.coerceIn(0, 600000))
         } else if (step is GameAction.ClickText) {
@@ -398,6 +454,12 @@ class GameAccessibilityService : AccessibilityService() {
         } finally { node.recycle() }
     }
     private fun dispatch(action: GameAction, done: (Boolean) -> Unit) {
+        val target=active
+        if(target==null || !AutomationControl.running(this) || !currentPackageMatches(target) ||
+            getSystemService(KeyguardManager::class.java)?.isKeyguardLocked != false ||
+            (target.adaptive && System.currentTimeMillis()-lastFrameTime !in 0..3000)) {
+            done(false); return
+        }
         val a = when (action) {
             is GameAction.Tap -> floatArrayOf(action.x, action.y, action.x, action.y)
             is GameAction.Swipe -> floatArrayOf(action.x1, action.y1, action.x2, action.y2)

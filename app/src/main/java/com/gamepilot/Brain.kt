@@ -101,7 +101,7 @@ class Brain(private val context: Context) {
         if (game.id != proof.gameId) { pending = null; return false }
         if (frame.time <= proof.observedTime) return true
         val values = frame.textValues()
-        val stillPresent = values.any { GameKnowledge.explicitSuccess(game.id, proof.goal, it) }
+        val stillPresent = values.any { it == proof.label && GameKnowledge.explicitSuccess(game.id, proof.goal, it) }
         if (stillPresent && frame.time - proof.observedTime < 10_000L) {
             ledger.verify(game.id, proof.goal, proof.label)
             FailureRecoveryLab.clear(context,game.id)
@@ -138,7 +138,7 @@ class Brain(private val context: Context) {
             // Non-destructive observation is permitted. Never select the mine's
             // Occupy/Challenge/Plunder/Withdraw buttons without structured state.
             if (DragonMineWars.identify(frame.textValues()) == DragonMineWars.Screen.MAP) {
-                val goal = GoalSettings.get(context, game.id)
+                val goal = activeGoals(context, game)
                     .firstOrNull { it.enabled && it.type == GoalType.DAILIES }
                 val ownMines = frame.texts.firstOrNull {
                     it.label.lowercase().contains("my dragon mine") &&
@@ -168,7 +168,7 @@ class Brain(private val context: Context) {
             Events.record(context, "${game.title}: transaction/destructive dialogue; automation paused")
             return null
         }
-        val goals = GoalSettings.get(context, game.id).filter { it.enabled }
+        val goals = activeGoals(context, game).filter { it.enabled }
         val pendingGoals = goals.filter {
             val status = ledger.read(game.id, it).status
             status != GoalStatus.VERIFIED && status != GoalStatus.BLOCKED
@@ -199,7 +199,8 @@ class Brain(private val context: Context) {
                     AttackOnTimeVideoProfile.identify(frame.textValues()) ==
                         AttackOnTimeVideoProfile.Scene.HERO_DRAW &&
                     (word.contains("free once") || word.contains("free draw"))
-                if (!verifiedFreeLabel && GameKnowledge.dangerous(word)) return@forEach
+                if (verifiedFreeLabel && !Regex("^(free once|free draw) [(]?(cost[: ]+)?0[)]?$").matches(word)) return@forEach
+                if (!verifiedFreeLabel && AccountState.unsafe(word)) return@forEach
                 if (resourceSensitiveScreen &&
                     !ShoujoKaisenResources.safeUnplannedTarget(word)) return@forEach
                 val strength = hints.maxOfOrNull { cue ->
@@ -225,12 +226,10 @@ class Brain(private val context: Context) {
             // A cached path must have recorded verified evidence, directly or one step ahead.
             val remembered = graph.recommend(game, goal, scene)
             if (!resourceSensitiveScreen && remembered != null &&
-                !GameKnowledge.dangerous(remembered.label) &&
+                !AccountState.unsafe(remembered.label) &&
                 !(game.id == 26 &&
                   AttackOnTimeVideoProfile.identify(frame.textValues()) ==
-                      AttackOnTimeVideoProfile.Scene.HERO_DRAW &&
-                  !remembered.label.contains("free once") &&
-                  !remembered.label.contains("free draw"))) {
+                      AttackOnTimeVideoProfile.Scene.HERO_DRAW)) {
                 val attempts = currentAttempts[remembered.actionKey] ?: 0
                 if (attempts < 2) {
                     all.add(Candidate(
@@ -245,7 +244,7 @@ class Brain(private val context: Context) {
             // Explicitly configured actions can be learned against the current observed scene.
             // Adaptive replay must not execute unclassified screen-coordinate macros
             // on a screen where free and paid gacha offers coexist.
-            val scriptedCandidates = if (resourceSensitiveScreen) emptyList()
+            val scriptedCandidates = if (resourceSensitiveScreen || frame.textValues().any(AccountState::unsafe)) emptyList()
                 else if (game.id == 26 &&
                 AttackOnTimeVideoProfile.identify(frame.textValues()) ==
                     AttackOnTimeVideoProfile.Scene.HERO_DRAW) emptyList()
@@ -299,14 +298,14 @@ class Brain(private val context: Context) {
     fun unresolved(game: GameProfile, reason: String) {
         FailureRecoveryLab.failure(context,game.id,reason,
             VisionBus.latest?.sceneKey() ?: "No current observed scene")
-        GoalSettings.get(context, game.id).filter { it.enabled }.forEach { goal ->
+        activeGoals(context, game).filter { it.enabled }.forEach { goal ->
             journal.record(game.id, goal.id, "BLOCKED", null, details = reason)
             val old = ledger.read(game.id, goal)
             if (old.status != GoalStatus.VERIFIED)
                 ledger.block(game.id, goal, reason)
         }
     }
-    fun complete(game: GameProfile): Boolean = GoalSettings.get(context, game.id)
+    fun complete(game: GameProfile): Boolean = activeGoals(context, game)
         .filter { it.enabled }.all { ledger.read(game.id, it).status == GoalStatus.VERIFIED }
     fun summary(game: GameProfile): String = ledger.report(game.id)
 }

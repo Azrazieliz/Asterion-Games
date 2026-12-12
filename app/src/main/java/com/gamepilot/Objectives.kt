@@ -1,0 +1,197 @@
+package com.gamepilot
+
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+import java.time.Instant
+import java.time.ZoneId
+import kotlin.math.abs
+
+internal enum class PlayMode { DAILIES, FARM, EVENTS }
+
+internal class AccountState(val context:Context,val game:GameProfile) {
+    val edition=Edition.of(context,game.id)
+    private val scope=edition.key+"."+digest(game.packageName)
+    val store=context.getSharedPreferences("account.$scope",0)
+    val news=context.getSharedPreferences("official."+edition.key,0)
+    fun enabled(mode:PlayMode)=store.getBoolean(mode.name,mode!=PlayMode.EVENTS)
+    fun read(key:String)=JSONObject(store.getString(key,"{}")!!)
+    fun save(key:String,value:JSONObject) {
+        check(store.edit().putString(key,value.toString()).commit())
+    }
+    fun entries(prefix:String)=store.all.filterKeys { it.startsWith(prefix) }.values.map { JSONObject(it as String) }
+    fun updateInventory(data:JSONObject,origin:String) {
+        val record=obj("at" to System.currentTimeMillis(),"origin" to origin,"data" to data)
+        check(store.edit().putString("account",record.toString())
+            .putString("history."+record.getLong("at"),record.toString()).commit())
+    }
+    fun period(now:Long,cycle:String):String {
+        val date=Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault()).minusHours(game.resetHour.toLong()).toLocalDate()
+        return when(cycle) {
+            "daily" -> date.toString()
+            "weekly" -> date.minusDays(date.dayOfWeek.value-1L).toString()
+            else -> cycle
+        }
+    }
+    fun proofKey(op:JSONObject,now:Long)="proof."+op.getString("id")+"."+period(now,op.getString("cycle"))
+    fun event(id:String)=news.getString("event.$id",null)?.let { JSONObject(it) }
+    fun available(op:JSONObject,now:Long):Boolean {
+        val mode=PlayMode.valueOf(op.getString("mode"))
+        if(!enabled(mode) || store.contains(proofKey(op,now)) || store.getBoolean("stop."+op.getString("id"),false)) return false
+        if(mode==PlayMode.EVENTS) {
+            val event=event(op.getString("event"))?:return false
+            if(!event.optBoolean("confirmed") || event.optString("status")!="active" ||
+                event.optString("edition")!=edition.key || now !in event.getLong("start") until event.getLong("end")) return false
+        }
+        if(mode==PlayMode.FARM) {
+            val state=read("account").optJSONObject("data")?:return false
+            val item=op.getString("item")
+            val owned=state.optJSONObject("inventory")?.optLong(item,-1)?:-1L
+            if(owned<0 || owned>=op.getLong("target")) return false
+            if(game.id in listOf(22,26) && op.optString("category") !in listOf("story","trials")) return false
+        }
+        return true
+    }
+    fun pending(now:Long):List<JSONObject> {
+        val all=entries("operation.")
+        return all.filter { op -> available(op,now) && op.words("depends").all { id ->
+            all.any { it.getString("id")==id && store.contains(proofKey(it,now)) }
+        }}.sortedWith(compareBy<JSONObject> {
+            when(it.getString("mode")) { "EVENTS" -> 0; "DAILIES" -> 1; else -> 2 }
+        }.thenBy { event(it.optString("event"))?.optLong("end")?:Long.MAX_VALUE }
+            .thenByDescending { it.optInt("priority") }
+            .thenByDescending { it.optDouble("yield",0.0)/it.optInt("stamina",1).coerceAtLeast(1) })
+    }
+
+    fun authorize(op:JSONObject) {
+        val mode=PlayMode.valueOf(op.getString("mode"))
+        require(op.getString("id").matches(Regex("[a-zA-Z0-9_-]+")))
+        require(op.getString("cycle").isNotBlank() && op.getString("proof").isNotBlank())
+        require(op.rows("steps").isNotEmpty())
+        for(step in op.rows("steps")) {
+            require(step.getString("screen").isNotBlank() && step.getString("after").isNotBlank())
+            require(!unsafe(step.getString("action")) && step.getString("action").isNotBlank())
+        }
+        if(mode==PlayMode.EVENTS) require(op.getString("event").isNotBlank() && op.getString("liveTitle").isNotBlank())
+        if(mode==PlayMode.FARM) require(op.getLong("target")>0 && op.getString("item").isNotBlank() &&
+            op.getInt("stamina")>0 && op.getDouble("yield")>0 && op.getString("stage").isNotBlank())
+        save("operation."+op.getString("id"),op)
+    }
+    companion object {
+        fun unsafe(label:String)=GameKnowledge.dangerous(label) ||
+            Regex("(?i)confirm|spend|consume|exchange|refresh|grade|install|revive|refill|gem|gold|premium|購入|交換|消費|更新|確定|復活|課金|石を|元宝|金貨|ガチャ").containsMatchIn(label)
+    }
+}
+
+internal class SemanticSession(private val account:AccountState) {
+    private val game=account.game
+    private var previous:LiveFrame?=null
+    private var proofAt=0L
+    private var sentAt=0L
+    private var pending:JSONObject?=null
+    private var prior:JSONObject?=null
+    private var trail=mutableListOf<JSONObject>()
+    private val rejected=mutableSetOf<String>()
+    private val session=java.util.UUID.randomUUID().toString()
+    private fun transition(op:JSONObject,step:JSONObject)=digest(op.toString()+step.toString()+game.packageName)
+    private fun record(op:JSONObject,step:JSONObject,success:Boolean,now:Long) {
+        val id=transition(op,step)
+        val old=account.read("path.$id")
+        val verified=old.optBoolean("admitted")
+        if(!success) rejected.add(id)
+        val independent=success && old.optString("session")!=session && old.optString("state")=="candidate"
+        val state=when {
+            !success -> "regressed"
+            independent || verified -> "admitted"
+            else -> "candidate"
+        }
+        val record=obj("state" to state,"session" to session,"at" to now,"admitted" to (state=="admitted"),
+            "step" to step,"operation" to op.getString("id"),"parent" to old.optLong("at"))
+        account.save("experience.$now.$id",record)
+        account.save("path.$id",record)
+    }
+    fun next(frame:LiveFrame,op:JSONObject):GameAction? {
+        val now=frame.time
+        val old=previous
+        previous=frame
+        val labels=frame.textValues()
+        fun visible(text:String)=GameKnowledge.normalize(text) in labels
+        if(prior?.toString()!=op.toString()) {
+            trail.clear(); pending=null; proofAt=0; prior=op
+            return null
+        }
+        val step=pending
+        if(step!=null) {
+            if(now<=sentAt) return null
+            if(visible(step.getString("after"))) {
+                trail.add(step)
+                pending=null
+            } else {
+                if(now-sentAt>step.optLong("timeoutMs",15000)) {
+                    record(op,step,false,now)
+                    pending=null
+                    trail.clear()
+                }
+                return null
+            }
+        }
+        if(trail.isNotEmpty() && visible(op.getString("proof")) && trail.last().optBoolean("final")) {
+            if(proofAt==0L) proofAt=now
+            if(now-proofAt in 500..10000) {
+                val receipt=obj("at" to now,"proof" to op.getString("proof"),"route" to JSONArray(trail),
+                    "operation" to op.getString("id"),"session" to session)
+                account.save(account.proofKey(op,now),receipt)
+                trail.forEach { record(op,it,true,now) }
+                Events.record(account.context,"${game.title} verified "+op.getString("id"))
+                trail.clear()
+            } else if(now-proofAt>10000) proofAt=now
+            return null
+        }
+        proofAt=0L
+        if(old==null || old.time>=now || now-old.time>3500 || frame.width<=0 || frame.height<=0 ||
+            labels.any(AccountState::unsafe) || GameKnowledge.screenUnsafe(frame) ||
+            DragonMineWars.requiresPlanner(game.id,labels) ||
+            ShoujoKaisenResources.needsStructuredResourceDecision(game.id,labels)) return null
+        if(op.getString("mode")=="EVENTS" && !visible(op.getString("liveTitle"))) return null
+        if(op.getString("mode")=="FARM") {
+            if(!visible(op.getString("stage"))) return null
+            val stamina=labels.mapNotNull { Regex("^(?:ap|stamina|スタミナ)[:： ]+([0-9]+)(?:/[0-9]+)?$")
+                .matchEntire(it)?.groupValues?.get(1)?.toIntOrNull() }.singleOrNull()?:return null
+            if(stamina.toLong()-op.getInt("stamina")<op.optInt("reserve",0).coerceAtLeast(0)) return null
+        }
+        if(visible(op.getString("proof"))) return null
+        for(candidate in op.rows("steps").sortedByDescending {
+            account.read("path."+transition(op,it)).optBoolean("admitted")
+        }) {
+            val key=transition(op,candidate)
+            if(key in rejected || trail.any { transition(op,it)==key } || !visible(candidate.getString("screen")) ||
+                visible(candidate.getString("after")) || !candidate.words("requires").all(::visible)) continue
+            val label=GameKnowledge.normalize(candidate.getString("action"))
+            fun find(f:LiveFrame)=f.texts.singleOrNull { GameKnowledge.normalize(it.label)==label && !it.bounds.isEmpty }?.bounds
+            val rect=find(frame)?:continue
+            val priorRect=find(old)?:continue
+            if(abs(rect.centerX()-priorRect.centerX())>rect.width()/3 ||
+                abs(rect.centerY()-priorRect.centerY())>rect.height()/3) continue
+            val x=rect.exactCenterX()/frame.width
+            val y=rect.exactCenterY()/frame.height
+            if(x !in 0f..1f || y !in 0f..1f) continue
+            sentAt=now
+            pending=candidate
+            account.save("lastAction",obj("at" to now,"operation" to op.getString("id"),"step" to candidate,
+                "x" to x,"y" to y,"scene" to digest(frame.sceneKey()),"session" to session))
+            return GameAction.Tap(x,y)
+        }
+        return null
+    }
+}
+
+internal fun activeGoals(c:Context,g:GameProfile):List<GameGoal> {
+    val account=AccountState(c,g)
+    return GoalSettings.get(c,g.id).filter { goal ->
+        goal.enabled && when(goal.type) {
+            GoalType.FARMING -> account.enabled(PlayMode.FARM) &&
+                account.entries("operation.").none { it.optString("mode")=="FARM" }
+            else -> account.enabled(PlayMode.DAILIES)
+        }
+    }
+}
