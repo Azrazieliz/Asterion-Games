@@ -29,3 +29,16 @@ dependencies {
     implementation("com.google.mlkit:text-recognition-japanese:16.0.1")
     testImplementation("junit:junit:4.13.2")
 }
+
+val kernelDir = layout.buildDirectory.dir("generated/asterion")
+val kernelSource = rootProject.file("native/dependency.py")
+val prepareGamesKernel by tasks.registering(Exec::class) {
+    inputs.file(kernelSource)
+    outputs.dir(kernelDir)
+    commandLine("python3", kernelSource.absolutePath, kernelDir.get().asFile.absolutePath)
+}
+android.sourceSets.named("main") {
+    jniLibs.srcDir(kernelDir.map { it.dir("jniLibs") })
+    assets.srcDir(kernelDir.map { it.dir("assets") })
+}
+tasks.named("preBuild").configure { dependsOn(prepareGamesKernel) }
