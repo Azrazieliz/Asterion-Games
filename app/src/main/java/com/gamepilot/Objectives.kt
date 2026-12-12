@@ -217,7 +217,7 @@ internal class SemanticSession(private val account:AccountState) {
         op.optJSONObject("trial")?.let { trial ->
             if(trail.isEmpty() && (!MechanicInquiry.matches(trial,frame) || !MechanicInquiry.matches(trial,old))) return null
         }
-        for(candidate in op.rows("steps").sortedByDescending {
+        for(candidate in StrategicPlanner.order(account,op,labels).sortedByDescending {
             account.read("path."+transition(op,it)).optBoolean("admitted")
         }) {
             val key=transition(op,candidate)

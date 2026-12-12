@@ -195,6 +195,7 @@ class GamesWorkspace:Activity() {
                 Opportunity.restore(this)
             }
             button("Inspect or revise $id") { route(a,op) }
+            button("Plan and inspect alternatives · $id") { work({ StrategicPlanner.advance(a,op) }) { text(it.toString(2)) } }
             if(op.optString("mode")=="EVENTS" && !op.has("mandate")) button("Allow recurring events for $id") {
                 dialog("Exact title prefix · same publisher and conditions",initial=op.getString("liveTitle")) {
                     EventMandate.enable(a,op,it)

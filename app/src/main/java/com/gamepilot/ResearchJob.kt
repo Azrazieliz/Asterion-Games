@@ -39,6 +39,10 @@ class ResearchJob:JobService() {
                         Kernel.request("foundation.thermal",obj("status" to getSystemService(PowerManager::class.java)?.currentThermalStatus))
                         if(account.store.all.keys.any { it.startsWith("proof.trial_") && !account.store.contains("settled."+it) })
                             GameBook.use(this,account.edition) { MechanicInquiry.settle(account,it) }
+                        for(op in account.entries("operation.")) {
+                            if(!ResearchResources.admit(this)) break
+                            StrategicPlanner.advance(account,op)
+                        }
                         OfficialAcquisition(account).poll { ResearchResources.admit(this) }
                         ShoujoResearch(account).advance()
                         if(account.store.getBoolean("research",false) && ResearchResources.admit(this)) {
