@@ -91,6 +91,7 @@ class MainActivity : Activity() {
         }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        ResearchJob.schedule(this)
         window.statusBarColor = dark
         window.navigationBarColor = dark
         window.decorView.systemUiVisibility = 0

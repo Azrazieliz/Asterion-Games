@@ -39,6 +39,7 @@ object AutomationControl {
         when (newMode) {
             Mode.OFF -> {
                 Scheduler.cancelAll(context)
+                Opportunity.restore(context)
                 ScheduledJobs.cancelAll(context)
                 GameAccessibilityService.instance?.stopAll(cancelPending = true)
                 context.stopService(Intent(context, LiveVisionService::class.java))

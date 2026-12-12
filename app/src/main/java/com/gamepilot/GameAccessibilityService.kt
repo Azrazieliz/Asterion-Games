@@ -22,6 +22,7 @@ class GameAccessibilityService : AccessibilityService() {
     private var operationStarted=false
     private var foregroundSince=0L
     private var generation = 0
+    @Volatile var playing=false; private set
     private var active: GameProfile? = null
     private var expiry = 0L
     private var actionCount = 0
@@ -125,6 +126,7 @@ class GameAccessibilityService : AccessibilityService() {
         main.removeCallbacksAndMessages(null)
         queue.clear()
         active = null
+        playing=false
         sessionTargetGoals = 0
         sessionObjectiveSignature = ""
         lastAction = null
@@ -180,6 +182,7 @@ class GameAccessibilityService : AccessibilityService() {
                 sync.ownedCount + " character entries)")
         }
         active = p
+        playing=true
         SessionStatus.set(this,p.id,p.title,SessionStatus.Stage.RUNNING,
             "Launching and reading game")
         sessionStartedAt = System.currentTimeMillis()
@@ -249,6 +252,7 @@ class GameAccessibilityService : AccessibilityService() {
             }
         }
         active = null
+        playing=false
         lastAction = null
         lastBefore = null
         releaseWakeLock()

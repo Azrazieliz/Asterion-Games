@@ -70,7 +70,7 @@ object ImportantGameNews {
         } catch (_:Exception){emptyList()}
     }
     fun lastRefresh(context:Context):Long=prefs(context).getLong("last_refresh",0)
-    fun sourceLabel():String="Public indexed publisher reports (X list not yet connected)"
+    fun sourceLabel():String="Indexed publisher reports · official feeds are managed per server"
 
     fun isCritical(title:String):Boolean{
         val t=title.lowercase(Locale.ROOT)

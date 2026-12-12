@@ -39,9 +39,9 @@ object GameNewsDirectory {
     /** Only a name/source directory; personal X content is not fetched. */
     fun status(gameId: Int): String = when {
         candidateSources(gameId).isEmpty() ->
-            "No X account matched yet. News feed not connected."
+            "No historical X candidate. Configure an official source."
         else -> "${candidateSources(gameId).size} likely game-source account(s) identified. " +
-            "Reading posts and private List updates requires authorized X access."
+            "Authorize a regional profile in the research workspace."
     }
 
     fun isAcceptableHandle(handle: String): Boolean =
