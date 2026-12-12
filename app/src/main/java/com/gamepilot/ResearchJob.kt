@@ -38,6 +38,7 @@ class ResearchJob:JobService() {
                     runCatching {
                         Kernel.request("foundation.thermal",obj("status" to getSystemService(PowerManager::class.java)?.currentThermalStatus))
                         OfficialAcquisition(account).poll { ResearchResources.admit(this) }
+                        ShoujoResearch(account).advance()
                         if(account.store.getBoolean("research",false) && ResearchResources.admit(this)) {
                             GameBook.use(this,account.edition) { book ->
                                 val keys=book.list(Domain.SCENARIO,Authority.NORMALIZED).map { it.getString("key") }.toList()

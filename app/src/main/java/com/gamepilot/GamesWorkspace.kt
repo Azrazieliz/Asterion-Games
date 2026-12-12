@@ -198,6 +198,11 @@ class GamesWorkspace:Activity() {
     }
     private fun research(a:AccountState) {
         text("Regional sources",true)
+        if(profile.id in listOf(22,26)) {
+            toggle("Crawl public Shoujo references and artwork",a.news.getBoolean("references",false)) { a.news.edit().putBoolean("references",it).commit() }
+            text(a.news.getString("referenceStatus","No reference crawl yet").orEmpty())
+            button("Index existing embedded pack") { book({ ShoujoResearch(a).importExisting(it) }) { text("$it catalogue entries") } }
+        }
         button("Save X API bearer token · blank to remove") { dialog("Stored with Android Keystore",true) { XAccess.set(this,it) } }
         fun add(address:String) {
             OfficialAcquisition(a).register(address)

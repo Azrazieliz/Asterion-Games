@@ -84,6 +84,7 @@ internal class OfficialAcquisition(private val account:AccountState) {
             return bytes.toByteArray() to con.getHeaderField("ETag").orEmpty()
         } finally { con.disconnect() }
     }
+    fun publicPage(address:String)=requireNotNull(read(address)).first
     fun register(address:String) {
         require(edition.server!="Unknown") { "Confirm server first" }
         if(address.startsWith("@")) require(GameNewsDirectory.isAcceptableHandle(address.drop(1)))
