@@ -101,14 +101,17 @@ class Brain(private val context: Context) {
         if (game.id != proof.gameId) { pending = null; return false }
         if (frame.time <= proof.observedTime) return true
         val values = frame.textValues()
-        val stillPresent = values.any { GameKnowledge.explicitSuccess(proof.goal, it) }
+        val stillPresent = values.any { GameKnowledge.explicitSuccess(game.id, proof.goal, it) }
         if (stillPresent && frame.time - proof.observedTime < 10_000L) {
             ledger.verify(game.id, proof.goal, proof.label)
+            FailureRecoveryLab.clear(context,game.id)
             update(proof.actionKey, positive = true, verified = true)
             graph.verified(game.id, proof.goal, lastProofScene ?: "", proof.actionKey)
             lastConfirmedAt = frame.time
             journal.record(game.id, proof.goal.id, "VERIFIED", frame, proof.label,
                 "Two post-action observations match game-result evidence")
+            SessionStatus.set(context,game.id,game.title,
+                SessionStatus.Stage.RUNNING,"Verified ${proof.goal.title}; checking remaining goals")
             Events.record(context, "${game.title}: VERIFIED ${proof.goal.title}")
         } else {
             journal.record(game.id, proof.goal.id, "UNCONFIRMED", frame, proof.label,
@@ -128,6 +131,34 @@ class Brain(private val context: Context) {
                 Events.record(context, "${game.title}: paused at guarded screen ${screen.name}")
                 return null
             }
+        }
+        // Dragon Mine Wars is a competitive five-garrison mode. Do not blindly
+        // select Occupy, Challenge, Plunder or a formation from OCR cues.
+        if (DragonMineWars.requiresPlanner(game.id, frame.textValues())) {
+            // Non-destructive observation is permitted. Never select the mine's
+            // Occupy/Challenge/Plunder/Withdraw buttons without structured state.
+            if (DragonMineWars.identify(frame.textValues()) == DragonMineWars.Screen.MAP) {
+                val goal = GoalSettings.get(context, game.id)
+                    .firstOrNull { it.enabled && it.type == GoalType.DAILIES }
+                val ownMines = frame.texts.firstOrNull {
+                    it.label.lowercase().contains("my dragon mine") &&
+                    !it.bounds.isEmpty
+                }
+                if (goal != null && ownMines != null && frame.width > 0 && frame.height > 0) {
+                    val scene = frame.sceneKey()
+                    val key = fingerprint(game.id, goal, scene, "inspect-own-mines")
+                    if ((currentAttempts[key] ?: 0) < 1) {
+                        val x = ownMines.bounds.centerX().toFloat() / frame.width
+                        val y = ownMines.bounds.centerY().toFloat() / frame.height
+                        if (x in 0f..1f && y in 0f..1f)
+                            return Choice(GameAction.Tap(x,y),key,scene,goal,
+                                "inspect-own-mines (no attack or purchase)")
+                    }
+                }
+            }
+            Events.record(context, "${game.title}: Dragon Mine Wars recognized; " +
+                "current formation and mine yields need verified state before battle")
+            return null
         }
         val resourceSensitiveScreen =
             ShoujoKaisenResources.needsStructuredResourceDecision(game.id, frame.textValues())
@@ -237,6 +268,8 @@ class Brain(private val context: Context) {
         ledger.attempt(game.id, choice.goal)
         journal.record(game.id, choice.goal.id, "DISPATCHED", null, choice.label,
             "Gesture accepted by Android, result not yet observed")
+        SessionStatus.set(context,game.id,game.title,
+            SessionStatus.Stage.RUNNING,choice.label)
         Events.record(context, "${game.title}: ${choice.goal.id}, ${choice.label}; scene actions=$sceneCount")
     }
 
@@ -254,7 +287,7 @@ class Brain(private val context: Context) {
             if (changed) "Live state changed, not verified completion"
             else "No meaningful state change")
         val evidence = currentText.firstOrNull { label ->
-            label !in previousText && GameKnowledge.explicitSuccess(choice.goal, label)
+            label !in previousText && GameKnowledge.explicitSuccess(game.id, choice.goal, label)
         }
         if (evidence != null) {
             pending = PendingProof(game.id, choice.goal, choice.key, evidence, after.time)
@@ -264,6 +297,8 @@ class Brain(private val context: Context) {
         return Feedback(changed, evidence != null)
     }
     fun unresolved(game: GameProfile, reason: String) {
+        FailureRecoveryLab.failure(context,game.id,reason,
+            VisionBus.latest?.sceneKey() ?: "No current observed scene")
         GoalSettings.get(context, game.id).filter { it.enabled }.forEach { goal ->
             journal.record(game.id, goal.id, "BLOCKED", null, details = reason)
             val old = ledger.read(game.id, goal)

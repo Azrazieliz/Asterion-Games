@@ -5,10 +5,16 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
+    <uses-permission android:name="android.permission.INTERNET"/>
     <queries>
+        <package android:name="com.asterion.control"/>
         <intent><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent>
     </queries>
     <application android:allowBackup="false" android:label="@string/app_name" android:theme="@android:style/Theme.Material.NoActionBar" android:usesCleartextTraffic="false">
+        <provider android:name="com.asterion.bridge.AsterionControlBridgeProvider" android:authorities="${applicationId}.asterion.bridge" android:exported="true" android:grantUriPermissions="false"/>
+        <activity android:name=".AdvancedSettingsActivity" android:exported="false"/>
+        <activity android:name="net.gamecodex.app.MainActivity" android:exported="false"
+                  android:screenOrientation="unspecified"/>
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
         </activity>
@@ -16,7 +22,10 @@
             <intent-filter><action android:name="android.accessibilityservice.AccessibilityService"/></intent-filter>
             <meta-data android:name="android.accessibilityservice" android:resource="@xml/accessibility_service"/>
         </service>
+        <service android:name=".GameNewsJob" android:exported="false"
+                 android:permission="android.permission.BIND_JOB_SERVICE"/>
         <service android:name=".LiveVisionService" android:exported="false" android:foregroundServiceType="mediaProjection"/>
+        <receiver android:name=".AutomationCommandReceiver" android:exported="false"/>
         <receiver android:name=".ScheduleReceiver" android:exported="false"/>
         <receiver android:name=".BootReceiver" android:exported="false">
             <intent-filter>
