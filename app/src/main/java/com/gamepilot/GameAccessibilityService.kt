@@ -358,6 +358,16 @@ class GameAccessibilityService : AccessibilityService() {
         val account=AccountState(this,p)
         if(account.maintenance(frame.time) || account.held) { finish(id); return }
         val objective=account.pending(frame.time).firstOrNull()
+        if(semantic?.canYield==true && objective?.optString("mode")!="EVENTS" &&
+            queue.any { other -> AccountState(this,other).pending(frame.time).any { it.optString("mode")=="EVENTS" } } &&
+            (objective?.optString("mode")=="FARM" || (objective==null && activeGoals(this,p).all {
+                it.type==GoalType.FARMING || GoalLedger(this).read(p.id,it).status==GoalStatus.VERIFIED
+            }))) {
+            Events.record(this,"${p.title}: farming deferred for a live event window")
+            queue.addLast(p)
+            finish(id)
+            return
+        }
         if(objective!=null) {
             obligations[account.proofKey(objective,frame.time)]=objective
             operationStarted=true
@@ -365,7 +375,9 @@ class GameAccessibilityService : AccessibilityService() {
             if(action==null) {
                 if(noCandidatesSince==0L) noCandidatesSince=frame.time
                 if(frame.time-noCandidatesSince>90000L) {
-                    Events.record(this,"Unresolved live preconditions: "+objective.getString("id"))
+                    val reason="Unresolved live preconditions: "+objective.getString("id")
+                    Events.record(this,reason)
+                    FailureRecoveryLab.failure(this,p.id,reason,digest(frame.sceneKey()))
                     finish(id)
                 } else main.postDelayed({ adapt(p,id) },500)
                 return

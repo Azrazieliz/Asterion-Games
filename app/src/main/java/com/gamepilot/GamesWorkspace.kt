@@ -247,6 +247,19 @@ class GamesWorkspace:Activity() {
         button("Calculate minimum stamina plan") {
             dialog("Current usable stamina") { input -> work({ Economy.plan(a,input.toLong()) }) { text(it.toString(2)) } }
         }
+        a.entries("awaiting.").forEach { receipt ->
+            val id=receipt.getString("operation")
+            text("Unconfirmed action · $id · "+Date(receipt.getLong("at")))
+            button("Review the pending action") {
+                AlertDialog.Builder(this).setTitle("Allow a fresh attempt?").setMessage(receipt.toString(2))
+                    .setPositiveButton("Allow retry without credit") { _,_ ->
+                        if(GameAccessibilityService.instance?.playing!=true) {
+                            a.store.edit().remove("awaiting.$id").commit()
+                            show()
+                        }
+                    }.setNegativeButton("Keep suspended",null).show()
+            }
+        }
         val pending=a.pending(System.currentTimeMillis())
         text("Eligible now · "+pending.joinToString { it.getString("id") })
         a.entries("operation.").forEach { op ->

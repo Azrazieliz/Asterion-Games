@@ -96,6 +96,7 @@ internal class AccountState(val context:Context,val game:GameProfile) {
         }
         if(mode==PlayMode.FARM) require(op.getLong("target")>0 && op.getString("item").isNotBlank() &&
             op.getInt("stamina")>0 && op.getLong("yield")>0 && op.getDouble("yield")==op.getLong("yield").toDouble() && op.getString("stage").isNotBlank())
+        op.words("covers")
         require(op.getString("id") !in op.words("depends"))
         for(step in op.rows("steps")) {
             val control=step.optString("control","TAP")
@@ -130,6 +131,47 @@ internal class SemanticSession(private val account:AccountState) {
     private var sentAt=0L
     private var pending:JSONObject?=null
     private var prior:JSONObject?=null
+    private var continuityKey=""
+    private var awaitingResult=false
+    val canYield get()=pending==null && trail.isEmpty() && !awaitingResult
+
+    private fun checkpoint(op:JSONObject,step:JSONObject) {
+        account.save(continuityKey,obj("session" to session,"operation" to op.getString("id"),
+            "pin" to digest(op.toString()),"at" to sentAt,"step" to step,
+            "balance" to preBalance,"route" to JSONArray(trail)))
+    }
+    private fun clearCheckpoint() {
+        check(account.store.edit().remove(continuityKey).commit())
+        awaitingResult=false
+    }
+    private fun recover(op:JSONObject,now:Long) {
+        continuityKey="awaiting."+op.getString("id")
+        if(!account.store.contains(continuityKey)) return
+        val saved=account.read(continuityKey)
+        awaitingResult=true
+        if(saved.optString("pin")!=digest(op.toString()) || account.proofKey(op,saved.getLong("at"))!=account.proofKey(op,now)) return
+        sentAt=saved.getLong("at")
+        if(now-sentAt !in 0..saved.getJSONObject("step").optLong("timeoutMs",15000L)) return
+        pending=saved.getJSONObject("step")
+        trail.addAll(saved.rows("route"))
+        if(saved.has("balance")) preBalance=saved.getLong("balance")
+    }
+    private fun overlapping(op:JSONObject,receipt:JSONObject,now:Long) {
+        val proof=GameKnowledge.normalize(op.getString("proof"))
+        val equivalent=account.entries("operation.").filter {
+            it.optString("id")!=op.getString("id") && it.optString("sharedOutcome").isNotBlank() &&
+                it.optString("sharedOutcome")==op.optString("sharedOutcome") && account.available(it,now) &&
+                it.words("depends").isEmpty() && !it.has("trial") && it.getString("mode")!="FARM" &&
+                GameKnowledge.normalize(it.getString("proof"))==proof &&
+                it.optString("event")==op.optString("event")
+        }
+        for(other in equivalent) account.save(account.proofKey(other,now),receipt)
+        for(goal in activeGoals(account.context,game)) {
+            if(goal.id !in op.words("covers") || !GameKnowledge.explicitSuccess(game.id,goal,proof)) continue
+            val ledger=GoalLedger(account.context)
+            if(ledger.read(game.id,goal).status!=GoalStatus.VERIFIED) ledger.verify(game.id,goal,proof)
+        }
+    }
     private var trail=mutableListOf<JSONObject>()
     private val witnesses=mutableMapOf<String,JSONObject>()
     private val rejected=mutableSetOf<String>()
@@ -154,9 +196,11 @@ internal class SemanticSession(private val account:AccountState) {
         val labels=frame.textValues()
         fun visible(text:String)=GameKnowledge.normalize(text) in labels
         if(prior?.toString()!=op.toString()) {
-            trail.clear(); pending=null; proofAt=0; preBalance=null; prior=op
+            trail.clear(); pending=null; proofAt=0; preBalance=null; prior=op; awaitingResult=false
+            recover(op,now)
             return null
         }
+        if(awaitingResult && pending==null && trail.lastOrNull()?.optBoolean("final")!=true) return null
         val step=pending
         if(step!=null) {
             if(now<=sentAt) return null
@@ -164,11 +208,13 @@ internal class SemanticSession(private val account:AccountState) {
                 val edge=transition(op,step)
                 witnesses[edge]?.put("after",JSONArray().put(Mastery.visible(step.getString("after"))))
                 trail.add(step)
+                if(!step.optBoolean("final")) clearCheckpoint()
                 pending=null
             } else {
                 if(now-sentAt>step.optLong("timeoutMs",15000)) {
                     record(op,step,false,now)
                     pending=null
+                    if(!step.optBoolean("final") && step.optBoolean("repeatableNavigation")) clearCheckpoint()
                     trail.clear()
                 }
                 return null
@@ -200,6 +246,8 @@ internal class SemanticSession(private val account:AccountState) {
                     preBalance=null
                 }
                 account.save(account.proofKey(op,now),receipt)
+                overlapping(op,receipt,now)
+                clearCheckpoint()
                 trail.forEach { record(op,it,true,now) }
                 Events.record(account.context,"${game.title} verified "+op.getString("id"))
                 trail.clear()
@@ -207,6 +255,7 @@ internal class SemanticSession(private val account:AccountState) {
             return null
         }
         proofAt=0L
+        if(awaitingResult) return null
         if(old==null || old.time>=now || now-old.time>3500 || frame.width<=0 || frame.height<=0 ||
             labels.any(AccountState::unsafe) || GameKnowledge.screenUnsafe(frame) ||
             DragonMineWars.requiresPlanner(game.id,labels) ||
@@ -253,6 +302,8 @@ internal class SemanticSession(private val account:AccountState) {
                 "action" to obj("select" to label))
             sentAt=now
             pending=candidate
+            awaitingResult=true
+            checkpoint(op,candidate)
             account.save("lastAction",obj("at" to now,"operation" to op.getString("id"),"step" to candidate,
                 "x" to x,"y" to y,"scene" to digest(frame.sceneKey()),"session" to session))
             return action
