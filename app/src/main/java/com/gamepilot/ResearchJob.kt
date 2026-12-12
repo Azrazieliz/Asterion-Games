@@ -43,6 +43,8 @@ class ResearchJob:JobService() {
                             ShoujoResearch(account).advance()
                             return@runCatching
                         }
+                        if(account.store.all.keys.any { it.startsWith("proof.") })
+                            GameBook.use(this,account.edition) { AccountKnowledge.reconcile(account,it) }
                         Mastery.review(account)
                         if(account.store.all.keys.any { it.startsWith("proof.trial_") && !account.store.contains("settled."+it) })
                             GameBook.use(this,account.edition) { MechanicInquiry.settle(account,it) }

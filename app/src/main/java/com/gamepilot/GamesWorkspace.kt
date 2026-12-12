@@ -160,6 +160,18 @@ class GamesWorkspace:Activity() {
     }
     private fun gameplay(a:AccountState) {
         text(SessionStatus.description(this))
+        button("Give an instruction") {
+            dialog("Instruction · "+profile.title,hint="Enable events, schedule daily at 07:00, 周回を有効にして") { input ->
+                val request=Instructions.parse(this,profile,input)
+                AlertDialog.Builder(this).setTitle("Review instruction").setMessage(request.explanation)
+                    .setNegativeButton("Cancel",null).setPositiveButton("Apply") { _,_ -> safe {
+                        val response=request.perform()
+                        profile=Profiles.all(this).single { it.id==profile.id }
+                        show()
+                        AlertDialog.Builder(this).setMessage(response).setPositiveButton("OK",null).show()
+                    } }.show()
+            }
+        }
         text("Routine · %02d:%02d · %s".format(profile.hour,profile.minute,if(profile.enabled) "scheduled" else "manual"))
         PlayMode.entries.forEach { mode -> toggle(mode.name,a.enabled(mode)) {
             a.store.edit().putBoolean(mode.name,it).commit()
@@ -170,7 +182,43 @@ class GamesWorkspace:Activity() {
             requireNotNull(GameAccessibilityService.instance) { "Accessibility controller unavailable" }.enqueue(profile)
         }
         text("Account and inventory",true)
-        text(a.read("account").toString(2))
+        val roster=AccountKnowledge.roster(a)
+        text("${roster.size} owned entries · Personal and Codex declarations")
+        button("Update item balance") {
+            dialog("Item label") { name -> dialog("Current inventory") { value ->
+                AccountKnowledge.inventory(a,name,value.toLong())
+                show()
+            } }
+        }
+        button("Record a character") {
+            dialog("Character identity key") { id -> dialog("Name") { name ->
+                AccountKnowledge.character(a,id,obj("owned" to true,"name" to name))
+                show()
+            } }
+        }
+        if(roster.isNotEmpty()) {
+            val names=roster.map { (id,name) -> "$name · $id" }
+            button("Edit progression and equipment") {
+                choose("Character",names) { selected ->
+                    val id=roster.keys.elementAt(names.indexOf(selected))
+                    val old=a.read("account").optJSONObject("data")?.optJSONObject("characters")?.optJSONObject(id)
+                        ?:obj("owned" to true,"name" to roster[id],"skills" to JSONObject(),"equipment" to JSONArray())
+                    dialog("Progression · $id",initial=old.toString(2)) {
+                        AccountKnowledge.character(a,id,JSONObject(it))
+                        show()
+                    }
+                }
+            }
+            button("Compose personal team") {
+                selectMany("Members",names) { selected ->
+                    dialog("Team name") { title ->
+                        AccountKnowledge.team(a,title,selected.map { roster.keys.elementAt(names.indexOf(it)) })
+                        show()
+                    }
+                }
+            }
+        }
+        button("Inspect account state") { text(a.read("account").toString(2)) }
         button("Edit personal progression, inventory and teams") {
             dialog("Local account data",initial=a.read("account").optJSONObject("data")?.toString(2)?:"{}") {
                 a.updateInventory(JSONObject(it),"owner")
@@ -324,6 +372,21 @@ class GamesWorkspace:Activity() {
                                 options.inSampleSize=options.inSampleSize.coerceAtLeast(1)*2
                             body.addView(ImageView(this).apply { adjustViewBounds=true; setImageBitmap(BitmapFactory.decodeFile(file.path,options)) })
                         }
+                        if(domain==Domain.ACTIVITY && authority==Authority.NORMALIZED && profile.id>0) {
+                            val a=account
+                            val template=row.getJSONObject("data").optJSONObject("route")
+                            if(template!=null) button("Use sourced activity · review authorization") {
+                                val proposed=JSONObject(template.toString()).put("ruleKey",key).put("rulePin",row.getString("fingerprint"))
+                                    .put("version",row.getString("version"))
+                                route(a,proposed)
+                            }
+                        }
+                        if(domain==Domain.CHARACTER && authority==Authority.NORMALIZED && profile.id>0) {
+                            button("Add to personal roster") {
+                                AccountKnowledge.character(account,key,obj("owned" to true,"name" to title))
+                                text("Added to personal roster")
+                            }
+                        }
                         text(row.toString(2))
                     }
                 }
@@ -340,8 +403,14 @@ class GamesWorkspace:Activity() {
             doc.rows("records").count { row ->
                 val authority=Authority.valueOf(row.getString("authority"))
                 require(authority in setOf(Authority.SOURCE,Authority.NORMALIZED,Authority.HYPOTHESIS,Authority.OPINION,Authority.DESIGN))
-                b.publish(Domain.valueOf(row.getString("domain")),authority,row.getString("id"),
-                    row.getString("version"),row.getString("source"),row.getJSONObject("data"))
+                val domain=Domain.valueOf(row.getString("domain"))
+                val key=row.getString("id")
+                val changed=b.publish(domain,authority,key,row.getString("version"),row.getString("source"),row.getJSONObject("data"))
+                if(domain==Domain.ACTIVITY && authority==Authority.NORMALIZED) {
+                    val pin=b.read(domain,authority,key)!!.getString("fingerprint")
+                    getSharedPreferences("official."+b.edition.key,0).edit().putString("activity."+key,pin).commit()
+                }
+                changed
             }
         }) { text("$it changed records") }
     }

@@ -48,6 +48,7 @@ internal class AccountState(val context:Context,val game:GameProfile) {
     fun closed(event:JSONObject)=news.contains("closed."+digest(event.optString("registry")+"|"+event.optString("title")))
     fun available(op:JSONObject,now:Long):Boolean {
         val mode=PlayMode.valueOf(op.getString("mode"))
+        if(op.has("ruleKey") && news.getString("activity."+op.getString("ruleKey"),null)!=op.getString("rulePin")) return false
         if(!enabled(mode) || resolved(op,now) || store.getBoolean("stop."+op.getString("id"),false)) return false
         if(mode==PlayMode.EVENTS) {
             val event=event(op.getString("event"))?:return false
@@ -182,7 +183,7 @@ internal class SemanticSession(private val account:AccountState) {
             }
             if(proofAt==0L) proofAt=now
             if(now-proofAt in 500..10000) {
-                val receipt=obj("at" to now,"proof" to op.getString("proof"),"trial" to trial,"measured" to measurement,"route" to JSONArray(trail),
+                val receipt=obj("at" to now,"version" to op.optString("version","unknown"),"proof" to op.getString("proof"),"trial" to trial,"measured" to measurement,"route" to JSONArray(trail),
                     "operation" to op.getString("id"),"session" to session)
                 if(op.getString("mode")=="FARM") {
                     val item=op.getString("item")
