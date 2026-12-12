@@ -35,6 +35,7 @@ class GameAccessibilityService : AccessibilityService() {
     private var lastAction: Brain.Choice? = null
     private var lastBefore: LiveFrame? = null
     private var lastFrameTime = 0L
+    private var lastGestureAt=0L
     private var isDispatching = false
     private var missingFramesSince = 0L
     private var noCandidatesSince = 0L
@@ -123,7 +124,8 @@ class GameAccessibilityService : AccessibilityService() {
                 if (AutomationControl.enabled(this)) ScheduledJobs.enqueue(this, p)
                 return@post
             }
-            if (queue.none { it.id == p.id } && active?.id != p.id) queue.addLast(p)
+            val current=Profiles.all(this).singleOrNull { it.id==p.id && it.packageName==p.packageName }?:return@post
+            if (queue.none { it.id == p.id } && active?.id != p.id) queue.addLast(current)
             if (active == null) startNext()
         }
     }
@@ -169,6 +171,13 @@ class GameAccessibilityService : AccessibilityService() {
             }?:Long.MAX_VALUE
         } ?: return
         queue.remove(p)
+        val configured=Profiles.all(this)
+        if(configured.count { it.packageName==p.packageName }!=1 ||
+            configured.none { it.id==p.id && it.packageName==p.packageName }) {
+            Events.record(this,"${p.title}: ambiguous or changed package assignment")
+            main.post { startNext() }
+            return
+        }
         val account=AccountState(this,p)
         if(account.held || account.maintenance(System.currentTimeMillis())) { startNext(); return }
         obligations.clear()
@@ -225,6 +234,7 @@ class GameAccessibilityService : AccessibilityService() {
         lastAction = null
         lastBefore = null
         lastFrameTime = 0
+        lastGestureAt=0L
         isDispatching = false
         wrongAppChecks = 0
         foregroundConfirmed = false
@@ -304,7 +314,7 @@ class GameAccessibilityService : AccessibilityService() {
     }
     private fun currentPackageMatches(p: GameProfile): Boolean {
         val node = rootInActiveWindow
-        if (node == null) return lastWindowPackage == p.packageName
+        if (node == null) return lastWindowPackage == p.packageName && foregroundSince>=launchStartedAt
         return try { node.packageName?.toString() == p.packageName } finally { node.recycle() }
     }
     private fun adapt(p: GameProfile, id: Int) {
@@ -348,7 +358,7 @@ class GameAccessibilityService : AccessibilityService() {
         if (!AutomationControl.running(this)) { stopAll(cancelPending = !AutomationControl.enabled(this)); return }
         GameAccounts.observe(this, p, frame)
         missingFramesSince = 0L
-        if (frame.time == lastFrameTime) { main.postDelayed({ adapt(p, id) }, 500); return }
+        if (frame.time <= maxOf(lastFrameTime,lastGestureAt)) { main.postDelayed({ adapt(p, id) }, 500); return }
         lastFrameTime = frame.time
         val previous = lastAction
         val before = lastBefore
@@ -469,18 +479,26 @@ class GameAccessibilityService : AccessibilityService() {
             finish(id)
             return
         }
-        if(!AutomationControl.running(this) || !currentPackageMatches(p)) { finish(id); return }
+        if(!AutomationControl.running(this) || !currentPackageMatches(p) || AccountState(this,p).held ||
+            getSystemService(KeyguardManager::class.java)?.isKeyguardLocked!=false) { finish(id); return }
         val step = p.actions[index]
         if(step !is GameAction.Wait) {
             val observation=VisionBus.latest?.takeIf { it.time>=foregroundSince && System.currentTimeMillis()-it.time in 0..2000 }
                 ?:UiTreePerception.snapshot(rootInActiveWindow,resources.displayMetrics)
+            if(observation!=null && observation.time<=lastGestureAt) {
+                main.postDelayed({ scripted(p,index,id) },300)
+                return
+            }
             if(observation==null || TacticalInput.protectedScene(p.id,observation) || observation.texts.isEmpty() || observation.textValues().any(AccountState::unsafe) ||
                 ShoujoKaisenResources.needsStructuredResourceDecision(p.id,observation.textValues())) { finish(id); return }
         }
         if (step is GameAction.Wait) {
             main.postDelayed({ scripted(p, index + 1, id) }, step.milliseconds.coerceIn(0, 600000))
         } else if (step is GameAction.ClickText) {
-            if (clickText(rootInActiveWindow, step.text)) main.post { scripted(p, index + 1, id) }
+            if (!AccountState.unsafe(step.text) && clickText(rootInActiveWindow, step.text)) {
+                lastGestureAt=System.currentTimeMillis()
+                main.postDelayed({ scripted(p,index+1,id) },350)
+            }
             else { Events.record(this, "${p.title}: text missing: ${step.text}"); finish(id) }
         } else dispatch(step) { worked ->
             if (id == generation) {
@@ -492,13 +510,20 @@ class GameAccessibilityService : AccessibilityService() {
     private fun clickText(node: AccessibilityNodeInfo?, text: String): Boolean {
         if (node == null) return false
         try {
-            for (match in node.findAccessibilityNodeInfosByText(text)) {
-                var candidate: AccessibilityNodeInfo? = match
-                while (candidate != null) {
-                    if (candidate.isClickable && candidate.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
-                    candidate = candidate.parent
+            val p=active?:return false
+            if(node.packageName?.toString()!=p.packageName) return false
+            val matches=node.findAccessibilityNodeInfosByText(text)
+            try {
+                val match=matches.singleOrNull { it.isVisibleToUser && it.isEnabled && !it.isPassword &&
+                    (it.text?.toString()?.equals(text,true)==true || it.contentDescription?.toString()?.equals(text,true)==true)
+                }?:return false
+                var candidate:AccessibilityNodeInfo?=match
+                while(candidate!=null) {
+                    if(candidate.packageName?.toString()!=p.packageName || !candidate.isEnabled) return false
+                    if(candidate.isClickable) return candidate.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                    candidate=candidate.parent
                 }
-            }
+            } finally { matches.forEach { it.recycle() } }
             return false
         } finally { node.recycle() }
     }
@@ -526,10 +551,15 @@ class GameAccessibilityService : AccessibilityService() {
             lineTo(a[2].coerceIn(0f, 1f) * metrics.widthPixels, a[3].coerceIn(0f, 1f) * metrics.heightPixels)
         }
         val stroke = GestureDescription.StrokeDescription(path, 0, duration.coerceIn(1, 10_000))
+        val dispatchGeneration=generation
         val accepted = dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(),
             object : GestureResultCallback() {
-                override fun onCompleted(gestureDescription: GestureDescription?) { done(true) }
-                override fun onCancelled(gestureDescription: GestureDescription?) { done(false) }
+                override fun onCompleted(gestureDescription: GestureDescription?) {
+                    if(dispatchGeneration!=generation) return
+                    lastGestureAt=System.currentTimeMillis()
+                    done(true)
+                }
+                override fun onCancelled(gestureDescription: GestureDescription?) { if(dispatchGeneration==generation) done(false) }
             }, main)
         if (!accepted) done(false)
     }

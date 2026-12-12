@@ -28,7 +28,7 @@ data class GameGoal(
 /** These are initial tasks, not game-specific completion guarantees. */
 object GoalSettings {
     private val types = GoalType.entries
-    fun defaults() = types.map { GameGoal(it) }
+    fun defaults() = types.map { GameGoal(it,enabled=it!=GoalType.FARMING) }
     fun get(context: Context, gameId: Int): List<GameGoal> {
         val raw = context.getSharedPreferences("goal_settings_v1", 0)
             .getString(gameId.toString(), null) ?: return defaults()

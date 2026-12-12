@@ -33,7 +33,12 @@ object ScheduledJobs {
         }
         prefs(context).edit().putString(KEY, arr.toString()).commit()
     }
-    fun eventOnly(context:Context,id:Int)=prefs(context).getBoolean("eventOnly.$id",false)
+    fun eventOnly(context:Context,id:Int):Boolean {
+        if(!prefs(context).getBoolean("eventOnly.$id",false)) return false
+        if(read(context).any { it.first==id }) return true
+        prefs(context).edit().remove("eventOnly.$id").apply()
+        return false
+    }
     @Synchronized fun enqueue(context: Context, game: GameProfile,eventOnly:Boolean?=null) {
         val old = read(context)
         if(old.none { it.first==game.id }) {

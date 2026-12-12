@@ -49,7 +49,7 @@ internal class AccountState(val context:Context,val game:GameProfile) {
     fun available(op:JSONObject,now:Long):Boolean {
         val mode=PlayMode.valueOf(op.getString("mode"))
         if(op.has("ruleKey") && news.getString("activity."+op.getString("ruleKey"),null)!=op.getString("rulePin")) return false
-        if(!enabled(mode) || resolved(op,now) || store.getBoolean("stop."+op.getString("id"),false)) return false
+        if(held || !enabled(mode) || resolved(op,now) || store.getBoolean("stop."+op.getString("id"),false)) return false
         if(mode==PlayMode.EVENTS) {
             val event=event(op.getString("event"))?:return false
             if(op.has("mandate") && !store.contains("mandate."+op.getString("mandate"))) return false
@@ -81,6 +81,7 @@ internal class AccountState(val context:Context,val game:GameProfile) {
 
     fun authorize(op:JSONObject) {
         val mode=PlayMode.valueOf(op.getString("mode"))
+        if(op.has("ruleKey")) require(op.getString("rulePin").isNotBlank())
         require(op.getString("id").matches(Regex("[a-zA-Z0-9_-]+")))
         require(op.getString("cycle").isNotBlank() && op.getString("proof").isNotBlank())
         require(op.rows("steps").isNotEmpty())

@@ -224,10 +224,15 @@ class Brain(private val context: Context) {
                 all.add(Candidate(Choice(GameAction.Tap(x, y), key, scene, goal, label),
                     strength + priority + recordedScore(key) - attempts * 2.0))
             }
-            // Reuse proven scene-specific trajectories, even for icon-only menus.
+            // Rebind proven text trajectories to their current visible targets.
             // A cached path must have recorded verified evidence, directly or one step ahead.
             val remembered = graph.recommend(game, goal, scene)
+            val rememberedTarget=remembered?.let { edge -> frame.texts.singleOrNull { seen ->
+                GameKnowledge.normalize(seen.label)==edge.label.removePrefix("ocr:") && !seen.bounds.isEmpty &&
+                    Movement.latest?.moving(seen.bounds,frame)!=true
+            }}
             if (!resourceSensitiveScreen && !TacticalInput.protectedScene(game.id,frame) && remembered != null &&
+                rememberedTarget!=null && frame.width>0 && frame.height>0 &&
                 !AccountState.unsafe(remembered.label) &&
                 !(game.id == 26 &&
                   AttackOnTimeVideoProfile.identify(frame.textValues()) ==
@@ -235,7 +240,7 @@ class Brain(private val context: Context) {
                 val attempts = currentAttempts[remembered.actionKey] ?: 0
                 if (attempts < 2) {
                     all.add(Candidate(
-                        Choice(GameAction.Tap(remembered.x, remembered.y),
+                        Choice(GameAction.Tap(rememberedTarget.bounds.exactCenterX()/frame.width, rememberedTarget.bounds.exactCenterY()/frame.height),
                             remembered.actionKey, scene, goal, remembered.label),
                         priority + 4.0 + remembered.verified * 2.0 +
                             remembered.changes.toDouble() / remembered.attempts.coerceAtLeast(1) -
