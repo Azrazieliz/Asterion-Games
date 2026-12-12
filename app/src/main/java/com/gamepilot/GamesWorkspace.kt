@@ -344,6 +344,35 @@ class GamesWorkspace:Activity() {
             }
         }) { text("$it changed records") }
     }
+    private fun selectMany(title:String,options:List<String>,apply:(List<String>)->Unit) {
+        val flags=BooleanArray(options.size)
+        AlertDialog.Builder(this).setTitle(title).setMultiChoiceItems(options.toTypedArray(),flags) { _,i,b -> flags[i]=b }
+            .setNegativeButton("Cancel",null).setPositiveButton("Continue") { _,_ ->
+                safe { apply(options.filterIndexed { i,_ -> flags[i] }) }
+            }.show()
+    }
+    private fun ranking(result:JSONObject) {
+        text(result.getString("context")+" · "+result.getInt("trials")+" paired trials",true)
+        val labels=result.rows("metrics").map { it.getString("name") }
+        val means=result.getJSONObject("means")
+        for(front in result.rows("simulatedFronts")) {
+            text(front.getString("tier")+" · Simulated",true)
+            for(name in front.words("members")) {
+                text(name)
+                val values=means.getJSONArray(name)
+                text(labels.mapIndexed { i,k -> "$k  %.2f".format(values.getDouble(i)) }.joinToString("    "))
+            }
+        }
+        val exclusions=result.getJSONObject("excluded")
+        exclusions.keys().forEach { text("Unranked · $it · "+exclusions.getString(it)) }
+        if(means.length()<2) text("At least two comparable teams are required for tiers")
+        else button("Compare two teams on the same seeds") {
+            selectMany("Choose two teams",means.keys().asSequence().toList()) { members ->
+                require(members.size==2)
+                book({ ScenarioDesign.paired(it,result,members.first(),members.last()) }) { text(it.toString(2)) }
+            }
+        }
+    }
     private fun lab(a:AccountState) {
         button("Inspect native engine and resource receipts") { work({ Kernel.request("foundation.inspect") }) { text(it.toString(2)) } }
         button("Infer linear scaling from observations") {
@@ -363,12 +392,28 @@ class GamesWorkspace:Activity() {
         toggle("Recompute scenarios during idle research",a.store.getBoolean("research",false)) {
             a.store.edit().putBoolean("research",it).commit()
         }
+        button("Build a team comparison") {
+            book({ ScenarioDesign.designs(it) }) { encounters ->
+                if(encounters.isEmpty()) text("A sourced encounter with a party layout and timeline is required")
+                else choose("Encounter",encounters) { encounter ->
+                    book({ ScenarioDesign.eligible(it,encounter) }) { roster ->
+                        selectMany("Eligible roster",roster) { team ->
+                            selectMany("Objectives · minimize damage taken",listOf("damage","taken","hp","absorbed","healing")) { metrics ->
+                                dialog("Number of paired trials") { trials ->
+                                    book({ ScenarioDesign.compose(it,encounter,team,metrics,trials.toInt()) }) { show() }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
         text("Scenario comparisons",true)
         book({ b -> b.list(Domain.SCENARIO,Authority.NORMALIZED).map { it.getString("key") }.toList() }) { keys ->
             if(keys.isEmpty()) text("No sourced scenarios for this server. Import one from Codex.")
             keys.forEach { key ->
                 button("Compare teams · $key") {
-                    book({ b -> ComparativeResearch.compare(b,key) { ResearchResources.admit(this) } }) { text(it.toString(2)) }
+                    book({ b -> ComparativeResearch.compare(b,key) { ResearchResources.admit(this) } },::ranking)
                 }
             }
         }

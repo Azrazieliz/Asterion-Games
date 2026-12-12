@@ -18,10 +18,14 @@ internal object ComparativeResearch {
         val record=requireNotNull(book.read(Domain.SCENARIO,Authority.NORMALIZED,key))
         val version=record.getString("version")
         val plan=record.getJSONObject("data")
+        if(plan.has("encounterPin")) require(book.read(Domain.ENCOUNTER,Authority.NORMALIZED,
+            plan.getString("encounter"))?.getString("fingerprint")==plan.getString("encounterPin")) {
+            "Encounter revised. Recompose this study."
+        }
         val metricsUsed=plan.rows("metrics")
         require(metricsUsed.isNotEmpty() && metricsUsed.all { it.getString("name") in metrics })
         val seeds=plan.getJSONArray("seeds")
-        require(seeds.length()>0)
+        require(seeds.length()>0 && (0 until seeds.length()).map { seeds.getLong(it) }.distinct().size==seeds.length())
         val candidates=plan.rows("candidates")
         require(candidates.distinctBy { it.getString("id") }.size==candidates.size)
         val scores=linkedMapOf<String,List<Double>>()
@@ -43,11 +47,18 @@ internal object ComparativeResearch {
                     val unit=JSONObject(kit.toString())
                     for(k in listOf("id","side","x","y")) unit.put(k,slot.get(k))
                     require(unit.getString("side")==plan.getString("side"))
+                    for(turn in combat.rows("timeline").filter { it.optString("actor")==unit.getString("id") }) {
+                        if(turn.optBoolean("useKitOrder")) turn.put("priority",JSONArray(unit.rows("skills")
+                            .filter { it.optString("trigger","MANUAL")=="MANUAL" }.map { it.getString("id") }))
+                    }
                     roster.put(unit)
                     pins.put(character.getString("fingerprint"))
                 }
                 require(pins.length()>0)
-                val runKey=digest(record.getString("fingerprint")+pins.toString()+name+"battle-v1")
+                require(combat.rows("timeline").any { turn -> candidate.rows("slots").any { it.getString("id")==turn.getString("actor") } }) {
+                    "No candidate action window"
+                }
+                val runKey=digest(record.getString("fingerprint")+pins.toString()+name+"battle-v2")
                 val checkpoint=book.read(Domain.EXPERIMENT,Authority.SIMULATION,runKey)?.getJSONObject("data") ?: JSONObject()
                 val samples=checkpoint.optJSONArray("samples") ?: JSONArray()
                 while(samples.length()<seeds.length()) {
