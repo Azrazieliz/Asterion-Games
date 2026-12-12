@@ -175,9 +175,9 @@ class GamesWorkspace:Activity() {
         }
         val example=a.read("demonstration")
         if(example.has("steps")) button("Review demonstrated transitions") {
-            route(a,example.put("id","").put("mode","DAILIES").put("cycle","daily").put("proof",""))
+            RouteEditor(this,a,::show).open(demonstration=example)
         }
-        button("Authorize a semantic route") { route(a) }
+        button("Create daily or farm objective") { RouteEditor(this,a,::show).open() }
         button("Authorize a farming stage") {
             route(a,obj("id" to "","mode" to "FARM","cycle" to "daily","item" to "","target" to 0,
                 "stage" to "","category" to "","stamina" to 0,"yield" to 0,"reserve" to 0,"proof" to "",
@@ -195,6 +195,19 @@ class GamesWorkspace:Activity() {
                 Opportunity.restore(this)
             }
             button("Inspect or revise $id") { route(a,op) }
+            if(op.optString("mode")=="EVENTS" && !op.has("mandate")) button("Allow recurring events for $id") {
+                dialog("Exact title prefix · same publisher and conditions",initial=op.getString("liveTitle")) {
+                    EventMandate.enable(a,op,it)
+                    show()
+                }
+            }
+        }
+        a.entries("mandate.").forEach { rule ->
+            button("Revoke future routes · "+rule.getString("prefix")) {
+                a.store.edit().remove("mandate."+rule.getString("key")).commit()
+                Opportunity.restore(this)
+                show()
+            }
         }
         text("Signed Control integration",true)
         if(a.held) button("Release Control pause") { a.store.edit().remove("held").commit(); show() }
@@ -253,9 +266,7 @@ class GamesWorkspace:Activity() {
                 text(e.optString("source")+"\n"+e.words("conditions").joinToString("\n"))
                 if(a.closed(e)) text("Suspended by a related cancellation or postponement")
                 if(!a.closed(e) && e.optBoolean("confirmed") && e.getLong("end")>System.currentTimeMillis()) button("Authorize participation route") {
-                    route(a,obj("id" to "event_"+e.getString("id"),"mode" to "EVENTS","cycle" to e.getString("id"),
-                        "event" to e.getString("id"),"liveTitle" to title,"proof" to "",
-                        "steps" to JSONArray().put(obj("screen" to title,"action" to "","after" to "","final" to true))))
+                    RouteEditor(this,a,::show).open(event=e)
                 }
             }
     }

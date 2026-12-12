@@ -51,6 +51,7 @@ internal class AccountState(val context:Context,val game:GameProfile) {
         if(!enabled(mode) || resolved(op,now) || store.getBoolean("stop."+op.getString("id"),false)) return false
         if(mode==PlayMode.EVENTS) {
             val event=event(op.getString("event"))?:return false
+            if(op.has("mandate") && !store.contains("mandate."+op.getString("mandate"))) return false
             if(!news.contains(event.optString("registry")) || closed(event) || maintenance(now) ||
                 event.optString("title")!=op.optString("liveTitle") ||
                 event.optString("revision")!=op.optString("approvedRevision")) return false

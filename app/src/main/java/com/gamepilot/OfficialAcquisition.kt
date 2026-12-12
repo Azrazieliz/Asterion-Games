@@ -244,6 +244,7 @@ internal class OfficialAcquisition(private val account:AccountState) {
             else prefs.edit().remove("maintenance.$id").commit()
             book.publish(Domain.EVENT,Authority.NORMALIZED,id,pin,url,value)
             check(prefs.edit().putString("event.$id",value.toString()).commit())
+            EventMandate.adopt(account,value)
             Opportunity.schedule(account,value)
             Opportunity.alert(account,value)
         }
