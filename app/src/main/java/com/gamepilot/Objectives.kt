@@ -35,10 +35,15 @@ internal class AccountState(val context:Context,val game:GameProfile) {
         }
     }
     fun proofKey(op:JSONObject,now:Long)="proof."+op.getString("id")+"."+period(now,op.getString("cycle"))
+    fun resolved(op:JSONObject,now:Long):Boolean {
+        if(op.optString("mode")!="FARM") return store.contains(proofKey(op,now))
+        val quantity=read("account").optJSONObject("data")?.optJSONObject("inventory")?.optLong(op.getString("item"),-1)?:-1L
+        return quantity>=op.getLong("target") && store.contains(proofKey(op,now))
+    }
     fun event(id:String)=news.getString("event.$id",null)?.let { JSONObject(it) }
     fun available(op:JSONObject,now:Long):Boolean {
         val mode=PlayMode.valueOf(op.getString("mode"))
-        if(!enabled(mode) || store.contains(proofKey(op,now)) || store.getBoolean("stop."+op.getString("id"),false)) return false
+        if(!enabled(mode) || resolved(op,now) || store.getBoolean("stop."+op.getString("id"),false)) return false
         if(mode==PlayMode.EVENTS) {
             val event=event(op.getString("event"))?:return false
             if(!event.optBoolean("confirmed") || event.optString("status")!="active" ||
@@ -56,12 +61,12 @@ internal class AccountState(val context:Context,val game:GameProfile) {
     fun pending(now:Long):List<JSONObject> {
         val all=entries("operation.")
         return all.filter { op -> available(op,now) && op.words("depends").all { id ->
-            all.any { it.getString("id")==id && store.contains(proofKey(it,now)) }
+            all.any { it.getString("id")==id && resolved(it,now) }
         }}.sortedWith(compareBy<JSONObject> {
             when(it.getString("mode")) { "EVENTS" -> 0; "DAILIES" -> 1; else -> 2 }
         }.thenBy { event(it.optString("event"))?.optLong("end")?:Long.MAX_VALUE }
             .thenByDescending { it.optInt("priority") }
-            .thenByDescending { it.optDouble("yield",0.0)/it.optInt("stamina",1).coerceAtLeast(1) })
+            .thenByDescending { Economy.rank(this,it) })
     }
 
     fun authorize(op:JSONObject) {
@@ -75,7 +80,12 @@ internal class AccountState(val context:Context,val game:GameProfile) {
         }
         if(mode==PlayMode.EVENTS) require(op.getString("event").isNotBlank() && op.getString("liveTitle").isNotBlank())
         if(mode==PlayMode.FARM) require(op.getLong("target")>0 && op.getString("item").isNotBlank() &&
-            op.getInt("stamina")>0 && op.getDouble("yield")>0 && op.getString("stage").isNotBlank())
+            op.getInt("stamina")>0 && op.getLong("yield")>0 && op.getDouble("yield")==op.getLong("yield").toDouble() && op.getString("stage").isNotBlank())
+        require(op.getString("id") !in op.words("depends"))
+        for(step in op.rows("steps")) {
+            step.words("requires")
+            require(step.optLong("timeoutMs",15000)>0)
+        }
         op.optJSONObject("trial")?.let { ticket ->
             require(op.getString("id")=="trial_"+digest(ticket.toString()) && ticket.getString("output").isNotBlank())
         }
@@ -92,6 +102,7 @@ internal class SemanticSession(private val account:AccountState) {
     private val game=account.game
     private var previous:LiveFrame?=null
     private var proofAt=0L
+    private var preBalance:Long?=null
     private var sentAt=0L
     private var pending:JSONObject?=null
     private var prior:JSONObject?=null
@@ -122,7 +133,7 @@ internal class SemanticSession(private val account:AccountState) {
         val labels=frame.textValues()
         fun visible(text:String)=GameKnowledge.normalize(text) in labels
         if(prior?.toString()!=op.toString()) {
-            trail.clear(); pending=null; proofAt=0; prior=op
+            trail.clear(); pending=null; proofAt=0; preBalance=null; prior=op
             return null
         }
         val step=pending
@@ -152,6 +163,19 @@ internal class SemanticSession(private val account:AccountState) {
             if(now-proofAt in 500..10000) {
                 val receipt=obj("at" to now,"proof" to op.getString("proof"),"trial" to trial,"measured" to measurement,"route" to JSONArray(trail),
                     "operation" to op.getString("id"),"session" to session)
+                if(op.getString("mode")=="FARM") {
+                    val item=op.getString("item")
+                    val label=GameKnowledge.normalize(item)
+                    val actual=LiveUnderstanding.quantities(frame)[label]?:return null
+                    val start=preBalance?:return null
+                    if(actual<=start || old==null || LiveUnderstanding.quantities(old)[label]!=actual) return null
+                    receipt.put("item",item).put("before",start).put("after",actual)
+                    val data=account.read("account").getJSONObject("data")
+                    data.getJSONObject("inventory").put(item,actual)
+                    account.updateInventory(data,"Repeated live balance")
+                    account.save("harvest.$now",receipt)
+                    preBalance=null
+                }
                 account.save(account.proofKey(op,now),receipt)
                 trail.forEach { record(op,it,true,now) }
                 Events.record(account.context,"${game.title} verified "+op.getString("id"))
@@ -167,6 +191,10 @@ internal class SemanticSession(private val account:AccountState) {
         if(op.getString("mode")=="EVENTS" && !visible(op.getString("liveTitle"))) return null
         if(op.getString("mode")=="FARM") {
             if(!visible(op.getString("stage"))) return null
+            val item=op.getString("item")
+            val amount=LiveUnderstanding.quantities(frame)[GameKnowledge.normalize(item)]?:return null
+            if(amount>=op.getLong("target") || amount!=LiveUnderstanding.quantities(old)[GameKnowledge.normalize(item)]) return null
+            preBalance=amount
             val stamina=labels.mapNotNull { Regex("^(?:ap|stamina|スタミナ)[:： ]+([0-9]+)(?:/[0-9]+)?$")
                 .matchEntire(it)?.groupValues?.get(1)?.toIntOrNull() }.singleOrNull()?:return null
             if(stamina.toLong()-op.getInt("stamina")<op.optInt("reserve",0).coerceAtLeast(0)) return null
@@ -205,7 +233,7 @@ internal fun activeGoals(c:Context,g:GameProfile):List<GameGoal> {
     val account=AccountState(c,g)
     return GoalSettings.get(c,g.id).filter { goal ->
         goal.enabled && when(goal.type) {
-            GoalType.FARMING -> account.enabled(PlayMode.FARM) &&
+            GoalType.FARMING -> g.id !in listOf(22,26) && account.enabled(PlayMode.FARM) &&
                 account.entries("operation.").none { it.optString("mode")=="FARM" }
             else -> account.enabled(PlayMode.DAILIES)
         }

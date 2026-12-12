@@ -178,6 +178,14 @@ class GamesWorkspace:Activity() {
             route(a,example.put("id","").put("mode","DAILIES").put("cycle","daily").put("proof",""))
         }
         button("Authorize a semantic route") { route(a) }
+        button("Authorize a farming stage") {
+            route(a,obj("id" to "","mode" to "FARM","cycle" to "daily","item" to "","target" to 0,
+                "stage" to "","category" to "","stamina" to 0,"yield" to 0,"reserve" to 0,"proof" to "",
+                "steps" to JSONArray().put(obj("screen" to "","action" to "","after" to "","final" to true))))
+        }
+        button("Calculate minimum stamina plan") {
+            dialog("Current usable stamina") { input -> work({ Economy.plan(a,input.toLong()) }) { text(it.toString(2)) } }
+        }
         val pending=a.pending(System.currentTimeMillis())
         text("Eligible now · "+pending.joinToString { it.getString("id") })
         a.entries("operation.").forEach { op ->

@@ -19,6 +19,7 @@ class GameAccessibilityService : AccessibilityService() {
     private val queue = ArrayDeque<GameProfile>()
     private lateinit var brain: Brain
     private var semantic:SemanticSession?=null
+    private val obligations=mutableMapOf<String,org.json.JSONObject>()
     private var operationStarted=false
     private var foregroundSince=0L
     private var generation = 0
@@ -166,7 +167,9 @@ class GameAccessibilityService : AccessibilityService() {
         queue.remove(p)
         val account=AccountState(this,p)
         if(account.held) { startNext(); return }
-        operationStarted=account.pending(System.currentTimeMillis()).isNotEmpty()
+        obligations.clear()
+        account.pending(System.currentTimeMillis()).forEach { obligations[account.proofKey(it,System.currentTimeMillis())]=it }
+        operationStarted=obligations.isNotEmpty()
         if (!operationStarted && activeGoals(this,p).isEmpty()) {
             Events.record(this,"No authorized objectives for ${p.title}")
             startNext()
@@ -249,7 +252,10 @@ class GameAccessibilityService : AccessibilityService() {
         active?.let { game ->
             Events.record(this, "Session ended ${game.title}. VERIFIED goals only: ${brain.summary(game)}")
             val hasObjectives = activeGoals(this,game).isNotEmpty() || operationStarted
-            val completed=hasObjectives && brain.complete(game) && AccountState(this,game).pending(System.currentTimeMillis()).isEmpty()
+            val context=AccountState(this,game)
+            val now=System.currentTimeMillis()
+            val completed=hasObjectives && brain.complete(game) && context.pending(now).isEmpty() &&
+                obligations.all { (key,op) -> context.store.contains(key) && context.resolved(op,now) }
             ScheduledJobs.finished(this, game, completed)
             SessionStatus.set(this,game.id,game.title,
                 if (completed)
@@ -351,6 +357,7 @@ class GameAccessibilityService : AccessibilityService() {
         val account=AccountState(this,p)
         val objective=account.pending(frame.time).firstOrNull()
         if(objective!=null) {
+            obligations[account.proofKey(objective,frame.time)]=objective
             operationStarted=true
             val action=semantic?.next(frame,objective)
             if(action==null) {
