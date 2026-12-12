@@ -56,11 +56,19 @@ internal class RouteEditor(private val activity:Activity,private val a:AccountSt
             note("Live action",block)
             val anchor=field("Required screen label",row.optString("screen",event?.optString("title").orEmpty()),block)
             val tap=field("Exact target label",row.optString("action"),block)
+            val control=Spinner(activity).apply {
+                adapter=ArrayAdapter(activity,android.R.layout.simple_spinner_dropdown_item,listOf("TAP","HOLD","TURN","DRAG","TRACK"))
+            }
+            block.addView(control)
+            val targetLabel=field("Drag destination or turn indicator",container=block)
+            val duration=field("Hold or drag duration in ms",container=block)
             val outcome=field("Expected result, blank for final proof",row.optString("after"),block)
             val required=field("Other required labels separated by commas",container=block)
             val step={
                 val result=outcome.text.toString().trim().ifBlank { proof.text.toString().trim() }
                 obj("screen" to anchor.text.toString().trim(),"action" to tap.text.toString().trim(),
+                    "control" to control.selectedItem.toString(),"target" to targetLabel.text.toString().trim(),
+                    "turnLabel" to targetLabel.text.toString().trim(),"durationMs" to (duration.text.toString().toLongOrNull()?:80L),
                     "after" to result,"final" to (result==proof.text.toString().trim()),
                     "requires" to JSONArray(required.text.toString().split(",").map { it.trim() }.filter { it.isNotBlank() }))
             }

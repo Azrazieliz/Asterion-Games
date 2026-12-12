@@ -195,6 +195,7 @@ class Brain(private val context: Context) {
                         !(word.contains("free once") || word.contains("free draw")))
                         return@forEach
                 }
+                if(!TacticalInput.allowed(game.id,frame,word,seen.bounds)) return@forEach
                 val verifiedFreeLabel = game.id == 26 &&
                     AttackOnTimeVideoProfile.identify(frame.textValues()) ==
                         AttackOnTimeVideoProfile.Scene.HERO_DRAW &&
@@ -215,6 +216,7 @@ class Brain(private val context: Context) {
                 val x = seen.bounds.centerX().toFloat() / frame.width
                 val y = seen.bounds.centerY().toFloat() / frame.height
                 if (x !in 0f..1f || y !in 0f..1f) return@forEach
+                if(Movement.latest?.moving(seen.bounds,frame)==true) return@forEach
                 val label = "ocr:$word"
                 val key = fingerprint(game.id, goal, scene, label)
                 val attempts = currentAttempts[key] ?: 0
@@ -225,7 +227,7 @@ class Brain(private val context: Context) {
             // Reuse proven scene-specific trajectories, even for icon-only menus.
             // A cached path must have recorded verified evidence, directly or one step ahead.
             val remembered = graph.recommend(game, goal, scene)
-            if (!resourceSensitiveScreen && remembered != null &&
+            if (!resourceSensitiveScreen && !TacticalInput.protectedScene(game.id,frame) && remembered != null &&
                 !AccountState.unsafe(remembered.label) &&
                 !(game.id == 26 &&
                   AttackOnTimeVideoProfile.identify(frame.textValues()) ==
@@ -244,7 +246,7 @@ class Brain(private val context: Context) {
             // Explicitly configured actions can be learned against the current observed scene.
             // Adaptive replay must not execute unclassified screen-coordinate macros
             // on a screen where free and paid gacha offers coexist.
-            val scriptedCandidates = if (resourceSensitiveScreen || frame.textValues().any(AccountState::unsafe)) emptyList()
+            val scriptedCandidates = if (resourceSensitiveScreen || TacticalInput.protectedScene(game.id,frame) || frame.textValues().any(AccountState::unsafe)) emptyList()
                 else if (game.id == 26 &&
                 AttackOnTimeVideoProfile.identify(frame.textValues()) ==
                     AttackOnTimeVideoProfile.Scene.HERO_DRAW) emptyList()

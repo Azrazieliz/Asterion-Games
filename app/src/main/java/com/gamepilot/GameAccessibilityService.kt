@@ -457,7 +457,7 @@ class GameAccessibilityService : AccessibilityService() {
         if(step !is GameAction.Wait) {
             val observation=VisionBus.latest?.takeIf { it.time>=foregroundSince && System.currentTimeMillis()-it.time in 0..2000 }
                 ?:UiTreePerception.snapshot(rootInActiveWindow,resources.displayMetrics)
-            if(observation==null || observation.texts.isEmpty() || observation.textValues().any(AccountState::unsafe) ||
+            if(observation==null || TacticalInput.protectedScene(p.id,observation) || observation.texts.isEmpty() || observation.textValues().any(AccountState::unsafe) ||
                 ShoujoKaisenResources.needsStructuredResourceDecision(p.id,observation.textValues())) { finish(id); return }
         }
         if (step is GameAction.Wait) {
@@ -487,7 +487,7 @@ class GameAccessibilityService : AccessibilityService() {
     }
     private fun dispatch(action: GameAction, done: (Boolean) -> Unit) {
         val target=active
-        if(target==null || !AutomationControl.running(this) || !currentPackageMatches(target) ||
+        if(target==null || AccountState(this,target).held || !AutomationControl.running(this) || !currentPackageMatches(target) ||
             getSystemService(KeyguardManager::class.java)?.isKeyguardLocked != false ||
             (lastFrameTime>0 && lastFrameTime<foregroundSince) ||
             (target.adaptive && System.currentTimeMillis()-lastFrameTime !in 0..3000)) {

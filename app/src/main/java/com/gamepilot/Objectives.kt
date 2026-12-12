@@ -97,6 +97,14 @@ internal class AccountState(val context:Context,val game:GameProfile) {
             op.getInt("stamina")>0 && op.getLong("yield")>0 && op.getDouble("yield")==op.getLong("yield").toDouble() && op.getString("stage").isNotBlank())
         require(op.getString("id") !in op.words("depends"))
         for(step in op.rows("steps")) {
+            val control=step.optString("control","TAP")
+            require(control in setOf("TURN","TAP","HOLD","TRACK","DRAG"))
+            if(control in setOf("DRAG","TRACK")) require(!unsafe(step.getString("target")) && step.getString("target").isNotBlank())
+            if(control=="TURN") {
+                require(step.getString("turnLabel").isNotBlank())
+                step.rows("costs").forEach { require(it.getLong("minimum")>=0 && it.getString("label").isNotBlank()) }
+            }
+            require(step.optLong("durationMs",80L) in 1..10000)
             step.words("requires")
             require(step.optLong("timeoutMs",15000)>0)
         }
@@ -223,15 +231,9 @@ internal class SemanticSession(private val account:AccountState) {
             if(key in rejected || trail.any { transition(op,it)==key } || !visible(candidate.getString("screen")) ||
                 visible(candidate.getString("after")) || !candidate.words("requires").all(::visible)) continue
             val label=GameKnowledge.normalize(candidate.getString("action"))
-            fun find(f:LiveFrame)=f.texts.singleOrNull { GameKnowledge.normalize(it.label)==label && !it.bounds.isEmpty }?.bounds
-            val rect=find(frame)?:continue
-            val priorRect=find(old)?:continue
-            if(Movement.latest?.moving(rect,frame)==true) continue
-            if(abs(rect.centerX()-priorRect.centerX())>rect.width()/3 ||
-                abs(rect.centerY()-priorRect.centerY())>rect.height()/3) continue
-            val x=rect.exactCenterX()/frame.width
-            val y=rect.exactCenterY()/frame.height
-            if(x !in 0f..1f || y !in 0f..1f) continue
+            val action=TacticalInput.resolve(frame,old,candidate,game.id)?:continue
+            val x=when(action) { is GameAction.Tap -> action.x; is GameAction.Swipe -> action.x1; else -> continue }
+            val y=when(action) { is GameAction.Tap -> action.y; is GameAction.Swipe -> action.y1; else -> continue }
             witnesses[key]=obj("id" to digest("$session:$key:$now"),"source" to session,
                 "before" to JSONArray().put(Mastery.visible(candidate.getString("screen"))),
                 "action" to obj("select" to label))
@@ -239,7 +241,7 @@ internal class SemanticSession(private val account:AccountState) {
             pending=candidate
             account.save("lastAction",obj("at" to now,"operation" to op.getString("id"),"step" to candidate,
                 "x" to x,"y" to y,"scene" to digest(frame.sceneKey()),"session" to session))
-            return GameAction.Tap(x,y)
+            return action
         }
         return null
     }
