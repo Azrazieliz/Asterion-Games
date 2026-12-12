@@ -27,7 +27,7 @@ data class LiveFrame(
 }
 object VisionBus {
     @Volatile var latest: LiveFrame? = null
-    fun reset() { latest = null }
+    fun reset() { latest = null; IconMemory.clear() }
 }
 
 /**

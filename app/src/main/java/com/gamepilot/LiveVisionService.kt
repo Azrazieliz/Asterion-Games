@@ -159,6 +159,7 @@ class LiveVisionService : Service() {
                     line.boundingBox?.let { SeenText(line.text, it) }
                 }.distinctBy { it.label to it.bounds.toShortString() }
                 if (!closing) {
+                    IconMemory.capture(bitmap,now)
                     VisionBus.latest = LiveFrame(now, bitmap.width, bitmap.height, tiles, texts)
                 }
                 bitmap.recycle()

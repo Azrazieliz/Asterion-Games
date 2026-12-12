@@ -124,6 +124,7 @@ internal class AccountState(val context:Context,val game:GameProfile) {
 internal class SemanticSession(private val account:AccountState) {
     private val game=account.game
     private var previous:LiveFrame?=null
+    private val lastIcons=mutableMapOf<String,Pair<Long,android.graphics.Rect>>()
     private var proofAt=0L
     private var preBalance:Long?=null
     private var sentAt=0L
@@ -232,7 +233,19 @@ internal class SemanticSession(private val account:AccountState) {
             if(key in rejected || trail.any { transition(op,it)==key } || !visible(candidate.getString("screen")) ||
                 visible(candidate.getString("after")) || !candidate.words("requires").all(::visible)) continue
             val label=GameKnowledge.normalize(candidate.getString("action"))
-            val action=TacticalInput.resolve(frame,old,candidate,game.id)?:continue
+            val action=TacticalInput.resolve(frame,old,candidate,game.id) ?: run {
+                if(!candidate.has("icon") || candidate.optString("control","TAP")!="TAP" ||
+                    TacticalInput.protectedScene(game.id,frame) || label in labels ||
+                    GameKnowledge.normalize(candidate.getString("screen")) !in old.textValues()) return@run null
+                val icon=account.read("icon."+candidate.getString("icon"))
+                if(icon.optString("screen")!=candidate.getString("screen") || icon.optString("action")!=label) return@run null
+                val hit=IconMemory.locate(frame,icon.getJSONObject("descriptor"))?:return@run null
+                val previousHit=lastIcons.put(key,frame.time to hit)?:return@run null
+                if(previousHit.first!=old.time || !android.graphics.Rect.intersects(hit,previousHit.second) ||
+                    frame.texts.any { android.graphics.Rect.intersects(it.bounds,hit) } ||
+                    Movement.latest?.moving(hit,frame)==true) return@run null
+                GameAction.Tap(hit.exactCenterX()/frame.width,hit.exactCenterY()/frame.height)
+            } ?:continue
             val x=when(action) { is GameAction.Tap -> action.x; is GameAction.Swipe -> action.x1; else -> continue }
             val y=when(action) { is GameAction.Tap -> action.y; is GameAction.Swipe -> action.y1; else -> continue }
             witnesses[key]=obj("id" to digest("$session:$key:$now"),"source" to session,

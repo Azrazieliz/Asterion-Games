@@ -67,7 +67,7 @@ internal class RouteEditor(private val activity:Activity,private val a:AccountSt
             val step={
                 val result=outcome.text.toString().trim().ifBlank { proof.text.toString().trim() }
                 obj("screen" to anchor.text.toString().trim(),"action" to tap.text.toString().trim(),
-                    "control" to control.selectedItem.toString(),"target" to targetLabel.text.toString().trim(),
+                    "icon" to row.opt("icon"),"control" to control.selectedItem.toString(),"target" to targetLabel.text.toString().trim(),
                     "turnLabel" to targetLabel.text.toString().trim(),"durationMs" to (duration.text.toString().toLongOrNull()?:80L),
                     "after" to result,"final" to (result==proof.text.toString().trim()),
                     "requires" to JSONArray(required.text.toString().split(",").map { it.trim() }.filter { it.isNotBlank() }))

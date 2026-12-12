@@ -76,6 +76,7 @@ internal object LiveUnderstanding {
 
 internal class Demonstrations(private val c:Context) {
     private var before:LiveFrame?=null
+    private var icon:JSONObject?=null
     private var press:Pair<String,String>?=null
     private var source=""
     private var next:String?=null
@@ -91,6 +92,7 @@ internal class Demonstrations(private val c:Context) {
             .map(GameKnowledge::normalize).filter { it.isNotBlank() && it in frame.textValues() }.distinct()
         val label=candidates.singleOrNull()?:return
         val anchor=frame.textValues().firstOrNull { it!=label && it.length in 2..60 && !it.any(Char::isDigit) }?:return
+        icon=frame.texts.singleOrNull { GameKnowledge.normalize(it.label)==label }?.let { IconMemory.teach(frame,it.bounds) }
         before=frame; press=anchor to label; source=p.packageName; next=null
     }
     fun after(game:GameProfile,frame:LiveFrame) {
@@ -104,6 +106,11 @@ internal class Demonstrations(private val c:Context) {
         if(next==null || next !in novel) { next=novel.firstOrNull(); firstAt=frame.time; return }
         if(frame.time-firstAt<500) return
         val step=obj("screen" to anchor,"action" to action,"after" to next,"final" to false)
+        icon?.let {
+            val pin=digest("$anchor/$action/"+it.toString())
+            account.save("icon.$pin",obj("screen" to anchor,"action" to action,"descriptor" to it))
+            step.put("icon",pin)
+        }
         val route=account.read("demonstration")
         val steps=route.optJSONArray("steps")?:JSONArray()
         account.save("demonstration",route.put("steps",steps.put(step)).put("at",frame.time))
