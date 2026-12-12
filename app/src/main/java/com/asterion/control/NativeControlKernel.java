@@ -38,7 +38,11 @@ public final class NativeControlKernel {
 
     /** Only the native search can produce authenticated checkpoints. No supplied state or file paths. */
     public static synchronized JSONObject plan(Context c, JSONObject task, long memory) throws Exception {
-        JSONObject initial = new JSONObject().put("operation","cognition.plan.search")
+        boolean learn=task.has("observations");
+        String operation=learn ? "cognition.plan.learn" : "cognition.plan.search";
+        JSONObject initial = learn ? new JSONObject().put("operation",operation)
+            .put("observations",task.getJSONArray("observations")).put("validation",task.getJSONArray("validation"))
+            : new JSONObject().put("operation",operation)
             .put("initial",task.getJSONArray("initial")).put("goal",task.getJSONArray("goal"))
             .put("operators",task.getJSONArray("operators"));
         String input = "b15c7809e876ffa62273e59327c7d85066989dcc/"+initial;
@@ -55,7 +59,7 @@ public final class NativeControlKernel {
             cipher.init(Cipher.DECRYPT_MODE,key,new GCMParameterSpec(128,data,0,12));
             cipher.updateAAD(aad);
             JSONObject checkpoint = new JSONObject(new String(cipher.doFinal(data,12,data.length-12), StandardCharsets.UTF_8));
-            request = new JSONObject().put("operation","cognition.plan.search").put("checkpoint",checkpoint);
+            request = new JSONObject().put("operation",operation).put("checkpoint",checkpoint);
             restored = true;
         }
         request.put("memoryBytes",memory).put("workGrant",2048);

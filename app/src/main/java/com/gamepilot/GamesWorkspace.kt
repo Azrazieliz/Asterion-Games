@@ -139,6 +139,19 @@ class GamesWorkspace:Activity() {
                     val rows=a.entries(prefix).sortedByDescending { it.optLong("at") }
                     if(rows.isNotEmpty()) button("$prefix · ${rows.size}") { text(JSONArray(rows).toString(2)) }
                 }
+                a.entries("learning.").sortedByDescending { it.optLong("at") }.forEach { revision ->
+                    val path=revision.getString("path")
+                    val current=a.read("path.$path")
+                    button("Revision "+revision.getString("revision").take(12)+" · "+Date(revision.getLong("at"))) {
+                        text(revision.toString(2))
+                    }
+                    if(current.optString("revision")==revision.getString("revision"))
+                        button("Roll back route preference") { Mastery.revert(a,path); show() }
+                    if(current.optBoolean("held")) button("Resume route evaluation") {
+                        a.save("path.$path",current.put("held",false))
+                        show()
+                    }
+                }
                 text(a.read("lastAction").toString(2))
                 text(Events.history(this))
             }

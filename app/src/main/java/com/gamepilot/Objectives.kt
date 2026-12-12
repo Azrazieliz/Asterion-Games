@@ -121,22 +121,19 @@ internal class SemanticSession(private val account:AccountState) {
     private var pending:JSONObject?=null
     private var prior:JSONObject?=null
     private var trail=mutableListOf<JSONObject>()
+    private val witnesses=mutableMapOf<String,JSONObject>()
     private val rejected=mutableSetOf<String>()
     private val session=java.util.UUID.randomUUID().toString()
     private fun transition(op:JSONObject,step:JSONObject)=digest(op.toString()+step.toString()+game.packageName)
     private fun record(op:JSONObject,step:JSONObject,success:Boolean,now:Long) {
         val id=transition(op,step)
         val old=account.read("path.$id")
-        val verified=old.optBoolean("admitted")
         if(!success) rejected.add(id)
-        val independent=success && old.optString("session")!=session && old.optString("state")=="candidate"
-        val state=when {
-            !success -> "regressed"
-            independent || verified -> "admitted"
-            else -> "candidate"
-        }
-        val record=obj("state" to state,"session" to session,"at" to now,"admitted" to (state=="admitted"),
-            "step" to step,"operation" to op.getString("id"),"parent" to old.optLong("at"))
+        val state=if(success) "candidate" else "regressed"
+        val record=obj("state" to state,"session" to session,"at" to now,"admitted" to (success && old.optBoolean("admitted")),
+            "step" to step,"operation" to op.getString("id"),"parent" to old.optLong("at"),
+            "transition" to witnesses[id],"path" to id,"policy" to digest(op.toString()),
+            "revision" to old.optString("revision"),"held" to old.optBoolean("held"),"failureAt" to if(success) old.optLong("failureAt") else now)
         account.save("experience.$now.$id",record)
         account.save("path.$id",record)
     }
@@ -154,6 +151,8 @@ internal class SemanticSession(private val account:AccountState) {
         if(step!=null) {
             if(now<=sentAt) return null
             if(visible(step.getString("after"))) {
+                val edge=transition(op,step)
+                witnesses[edge]?.put("after",JSONArray().put(Mastery.visible(step.getString("after"))))
                 trail.add(step)
                 pending=null
             } else {
@@ -233,6 +232,9 @@ internal class SemanticSession(private val account:AccountState) {
             val x=rect.exactCenterX()/frame.width
             val y=rect.exactCenterY()/frame.height
             if(x !in 0f..1f || y !in 0f..1f) continue
+            witnesses[key]=obj("id" to digest("$session:$key:$now"),"source" to session,
+                "before" to JSONArray().put(Mastery.visible(candidate.getString("screen"))),
+                "action" to obj("select" to label))
             sentAt=now
             pending=candidate
             account.save("lastAction",obj("at" to now,"operation" to op.getString("id"),"step" to candidate,
