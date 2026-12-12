@@ -138,7 +138,7 @@ class LiveVisionService : Service() {
             val padded = Bitmap.createBitmap(paddedWidth, image.height, Bitmap.Config.ARGB_8888)
             padded.copyPixelsFromBuffer(bytes)
             val cropped = Bitmap.createBitmap(padded, 0, 0, image.width, image.height)
-            padded.recycle()
+            if (cropped !== padded) padded.recycle()
             val bitmap = if (cropped.width > maxOcrWidth) {
                 val scale = maxOcrWidth.toFloat() / cropped.width
                 val result = Bitmap.createScaledBitmap(cropped, maxOcrWidth,

@@ -27,7 +27,7 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Explicit, read-only Asterion Control v1 partner endpoint.
+ * Read-only v1 snapshots and separately authorized Games objectives.
  *
  * This provider does not share files, models, request bodies, secrets, private
  * app logs, or permissions. Each Binder call verifies the ORIGINAL owner Control
@@ -160,12 +160,14 @@ public final class AsterionControlBridgeProvider extends ContentProvider {
                     .put(new JSONObjectBuilder().put("name","diagnostics.summary").put("intent","diagnostics.games").build()))
                 .put("knowledge",new JSONArray().put(new JSONObjectBuilder()
                     .put("category","limit").put("id","published.scope")
-                    .put("description","Process memory and Android exit observations only. Game engine actions are not exposed.").build()))
+                    .put("description","v1 snapshots only. Separate asterion.games.objective commands require local game-specific grants.").build()))
                 .build());
         }
         String requestId = extras.getString("request_id", "");
         if (!requestIdValid(requestId))
             throw new IllegalArgumentException("Invalid durable request ID");
+        if ("asterion.games.objective".equals(method))
+            return reply(com.gamepilot.ControlObjectives.invoke(context(), requestId, extras));
         SharedPreferences receipts = context().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         if ("asterion.v1.cancel".equals(method))
             return reply(new JSONObjectBuilder().put("ok", false)

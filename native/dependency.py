@@ -24,3 +24,29 @@ with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
     if out.exists():
         shutil.rmtree(out)
     delivery.rename(out)
+
+# Ship only NoWorld's declarative operational sources, never Unreal binaries or save data.
+import hashlib, json
+world = "9382b175075ae60ce763440fffb19588c7ab3d54"
+with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
+    root = Path(tmp)
+    git("init","-q")
+    git("fetch","--depth=1","--no-tags",os.environ.get("NOWORLD_SOURCE",
+        "https://github.com/Azrazieliz/NoWorld-False-Horizon.git"),world)
+    def blob(path):
+        return subprocess.check_output(["git","-C",str(root),"show",world+":"+path])
+    prefix="Content/Asterion/NoWorld/OperationalSources/"
+    collection=json.loads(blob(prefix+"collection.json"))
+    target=out/"assets/noworld"
+    target.mkdir(parents=True)
+    collection["revision"]=world
+    for source in collection["sources"]:
+        for export in source["exports"]:
+            path=export["ir"]
+            if not path.startswith(prefix) or ".." in path:
+                raise ValueError("Invalid source location")
+            program=blob(path)
+            if hashlib.sha256(program).hexdigest()!=export["ir_sha256"]:
+                raise ValueError("Changed NoWorld operational source: "+path)
+            (target/export["ir_sha256"]).write_bytes(program)
+    (target/"collection.json").write_text(json.dumps(collection))

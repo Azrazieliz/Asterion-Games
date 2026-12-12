@@ -49,6 +49,10 @@ object ScheduledJobs {
         }
         Events.record(context, "${game.title}: ${if (verified) "job verified and dequeued" else "unfinished job retained for retry"}")
     }
+    @Synchronized fun cancel(context:Context,id:Int) {
+        store(context,read(context).filterNot { it.first==id })
+        prefs(context).edit().remove("lastAttempt_$id").commit()
+    }
     @Synchronized fun cancelAll(context: Context) {
         store(context, emptyList())
         prefs(context).edit().clear().apply()

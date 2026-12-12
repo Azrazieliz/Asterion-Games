@@ -31,7 +31,7 @@ import java.io.ByteArrayOutputStream
  * while all Pilot settings and learning data continue in this same package.
  */
 class MainActivity : Activity() {
-    private enum class Tab { GAMES, AUTOMATION, NEWS }
+    private enum class Tab { GAMES, CODEX, AUTOMATION, NEWS }
     private val ink = Color.rgb(237, 242, 250)
     private val muted = Color.rgb(151, 164, 183)
     private val dark = Color.rgb(12, 17, 28)
@@ -179,6 +179,7 @@ class MainActivity : Activity() {
         }
         listOf(
             Tab.GAMES to "Games",
+            Tab.CODEX to "Codex",
             Tab.AUTOMATION to "Activity",
             Tab.NEWS to "News"
         ).forEach { (target, name) ->
@@ -204,6 +205,7 @@ class MainActivity : Activity() {
         setContentView(root)
         when (tab) {
             Tab.GAMES -> showGames()
+            Tab.CODEX -> { tab=Tab.GAMES; showGames(); startActivity(Intent(this,GamesWorkspace::class.java)) }
             Tab.AUTOMATION -> showAutomation()
             Tab.NEWS -> showNews()
         }
@@ -297,6 +299,7 @@ class MainActivity : Activity() {
         val title = if(p.id == 26) "Shoujo Kaisen · Global"
             else if(p.id == 22) "Shoujo Kaisen · JP" else p.title
         area.addView(action("‹ All games") { selectedGameId=null; render() })
+        area.addView(action("Gameplay modes · Account · Codex") { startActivity(Intent(this,GamesWorkspace::class.java).putExtra("game",p.id).putExtra("page","Gameplay")) })
         area.addView(verticalSpace(12))
         area.addView(headline(title,
             if(p.packageName.isBlank()) "Not installed"

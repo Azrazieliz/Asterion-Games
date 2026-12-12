@@ -91,6 +91,18 @@ class GameAccessibilityService : AccessibilityService() {
     override fun onInterrupt() { stopAll() }
     override fun onDestroy() { stopAll(); instance = null; super.onDestroy() }
 
+    fun interruptGame(gameId:Int) {
+        queue.removeAll { it.id==gameId }
+        if(active?.id!=gameId) return
+        generation++
+        active=null
+        playing=false
+        isDispatching=false
+        releaseWakeLock()
+        brain.resetSession()
+        SessionStatus.set(this,gameId,"",SessionStatus.Stage.PAUSED,"Interrupted by signed Control command")
+        main.post { startNext() }
+    }
     fun enqueue(p: GameProfile) {
         if (!AutomationControl.running(this)) {
             if (AutomationControl.enabled(this)) ScheduledJobs.enqueue(this, p)
@@ -148,6 +160,7 @@ class GameAccessibilityService : AccessibilityService() {
         } ?: return
         queue.remove(p)
         val account=AccountState(this,p)
+        if(account.held) { startNext(); return }
         operationStarted=account.pending(System.currentTimeMillis()).isNotEmpty()
         if (!operationStarted && activeGoals(this,p).isEmpty()) {
             Events.record(this,"No authorized objectives for ${p.title}")

@@ -14,6 +14,7 @@ internal class AccountState(val context:Context,val game:GameProfile) {
     private val scope=edition.key+"."+digest(game.packageName)
     val store=context.getSharedPreferences("account.$scope",0)
     val news=context.getSharedPreferences("official."+edition.key,0)
+    val held get()=store.getBoolean("held",false)
     fun enabled(mode:PlayMode)=store.getBoolean(mode.name,mode!=PlayMode.EVENTS)
     fun read(key:String)=JSONObject(store.getString(key,"{}")!!)
     fun save(key:String,value:JSONObject) {

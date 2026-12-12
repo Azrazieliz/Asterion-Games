@@ -1,0 +1,330 @@
+package com.gamepilot
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.Intent
+import android.graphics.BitmapFactory
+import android.graphics.Color
+import android.os.Bundle
+import android.text.InputType
+import android.view.View
+import android.widget.*
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.util.Date
+import java.util.concurrent.Executors
+
+class GamesWorkspace:Activity() {
+    private val worker=Executors.newSingleThreadExecutor()
+    private lateinit var body:LinearLayout
+    private lateinit var profile:GameProfile
+    private val account get()=AccountState(this,profile)
+    private var page="Codex"
+    private var generation=0
+    private fun dp(i:Int)=(i*resources.displayMetrics.density).toInt()
+    private fun text(s:String,title:Boolean=false)=TextView(this).apply {
+        text=s
+        setTextColor(if(title) Color.rgb(118,216,214) else Color.rgb(230,235,246))
+        textSize=if(title) 19f else 15f
+        setPadding(dp(6),dp(10),dp(6),dp(10))
+        setTextIsSelectable(true)
+        body.addView(this)
+    }
+    private fun button(label:String,parent:LinearLayout=body,click:()->Unit) {
+        parent.addView(Button(this).apply {
+            isAllCaps=false
+            text=label
+            setOnClickListener { safe(click) }
+        })
+    }
+    private fun toggle(label:String,initial:Boolean,update:(Boolean)->Unit) {
+        body.addView(Switch(this).apply {
+            text=label; isChecked=initial; minHeight=dp(52)
+            setOnCheckedChangeListener { _,v -> safe { update(v) } }
+        })
+    }
+    private fun safe(block:()->Unit) {
+        try { block() } catch(e:Exception) { Toast.makeText(this,e.message?:e.javaClass.simpleName,Toast.LENGTH_LONG).show() }
+    }
+    private fun dialog(title:String,secret:Boolean=false,initial:String="",hint:String="",save:(String)->Unit) {
+        val field=EditText(this).apply {
+            this.hint=hint
+            setText(initial)
+            if(secret) {
+                inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+                importantForAutofill=View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+                isSaveEnabled=false
+            }
+        }
+        AlertDialog.Builder(this).setTitle(title).setView(field).setNegativeButton("Cancel",null)
+            .setPositiveButton("Apply") { _,_ -> safe { save(field.text.toString().trim()) } }.show()
+    }
+    private fun choose(title:String,items:List<String>,selected:(String)->Unit) {
+        AlertDialog.Builder(this).setTitle(title).setItems(items.toTypedArray()) { _,i -> safe { selected(items[i]) } }.show()
+    }
+    private fun <T> work(task:()->T,render:(T)->Unit) {
+        val at=generation
+        val status=text("Working locally…")
+        worker.submit {
+            val result=runCatching(task)
+            runOnUiThread {
+                if(at==generation && !isDestroyed) {
+                    status.visibility=View.GONE
+                    result.onSuccess { safe { render(it) } }.onFailure { text("Unavailable · "+(it.message?:it.javaClass.simpleName)) }
+                }
+            }
+        }
+    }
+    private fun <T> book(task:(GameBook)->T,render:(T)->Unit) {
+        val edition=account.edition
+        work({ GameBook.use(applicationContext,edition,task) },render)
+    }
+    override fun onCreate(savedInstanceState:Bundle?) {
+        super.onCreate(savedInstanceState)
+        val games=Profiles.all(this)
+        val noWorld=GameProfile(-1,"NoWorld · False Horizon","",0,0,false,emptyList())
+        val id=intent.getIntExtra("game",22)
+        profile=games.firstOrNull { it.id==id }?:noWorld
+        page=intent.getStringExtra("page")?:"Codex"
+        val root=LinearLayout(this).apply {
+            orientation=LinearLayout.VERTICAL
+            setBackgroundColor(Color.rgb(13,20,33))
+            fitsSystemWindows=true
+            setPadding(dp(14),dp(10),dp(14),dp(12))
+        }
+        val choices=games+noWorld
+        root.addView(Spinner(this).apply {
+            adapter=ArrayAdapter(this@GamesWorkspace,android.R.layout.simple_spinner_dropdown_item,choices.map { it.title })
+            setSelection(choices.indexOf(profile))
+            onItemSelectedListener=object:AdapterView.OnItemSelectedListener {
+                override fun onNothingSelected(parent:AdapterView<*>?) {}
+                override fun onItemSelected(parent:AdapterView<*>?,view:View?,position:Int,rowId:Long) {
+                    if(profile!=choices[position]) { profile=choices[position]; page="Codex"; show() }
+                }
+            }
+        })
+        val nav=LinearLayout(this)
+        listOf("Codex","Gameplay","Research","Laboratory","History").forEach { label ->
+            button(label,nav) { page=label; show() }
+        }
+        root.addView(HorizontalScrollView(this).apply { addView(nav) })
+        body=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
+        root.addView(ScrollView(this).apply { addView(body) },LinearLayout.LayoutParams(-1,0,1f))
+        setContentView(root)
+        show()
+    }
+    override fun onDestroy() { generation++; worker.shutdownNow(); super.onDestroy() }
+    private fun show() {
+        generation++
+        body.removeAllViews()
+        val a=account
+        text("$page   /   ${a.edition.server}",true)
+        if(a.edition.server=="Unknown") button("Confirm this installation uses the Japanese server") {
+            getSharedPreferences("editions",0).edit().putBoolean("jp${profile.id}",true).commit()
+            show()
+        }
+        if(profile.id == -1 && page !in listOf("Codex","Laboratory")) {
+            text("Original source access only. NoWorld controls its own combat.")
+            return
+        }
+        when(page) {
+            "Gameplay" -> gameplay(a)
+            "Research" -> research(a)
+            "Laboratory" -> lab(a)
+            "History" -> {
+                text(SessionStatus.description(this))
+                text(GoalLedger(this).report(profile.id))
+                listOf("proof.","experience.","history.","path.").forEach { prefix ->
+                    val rows=a.entries(prefix).sortedByDescending { it.optLong("at") }
+                    if(rows.isNotEmpty()) button("$prefix · ${rows.size}") { text(JSONArray(rows).toString(2)) }
+                }
+                text(a.read("lastAction").toString(2))
+                text(Events.history(this))
+            }
+            else -> encyclopedia(a)
+        }
+    }
+    private fun gameplay(a:AccountState) {
+        text(SessionStatus.description(this))
+        text("Routine · %02d:%02d · %s".format(profile.hour,profile.minute,if(profile.enabled) "scheduled" else "manual"))
+        PlayMode.entries.forEach { mode -> toggle(mode.name,a.enabled(mode)) {
+            a.store.edit().putBoolean(mode.name,it).commit()
+            Opportunity.restore(this)
+        }}
+        button("Run authorized objectives") {
+            check(AutomationControl.running(this)) { "Resume automation first" }
+            requireNotNull(GameAccessibilityService.instance) { "Accessibility controller unavailable" }.enqueue(profile)
+        }
+        text("Account and inventory",true)
+        text(a.read("account").toString(2))
+        button("Edit personal progression, inventory and teams") {
+            dialog("Local account data",initial=a.read("account").optJSONObject("data")?.toString(2)?:"{}") {
+                a.updateInventory(JSONObject(it),"owner")
+                show()
+            }
+        }
+        if(profile.id in listOf(22,26)) button("Read embedded Codex roster") {
+            text(GameCodexBridge.refresh(this,profile.id).toString())
+            GameCodexBridge.latest(this,profile.id)?.let { text(it.toString(2)) }
+        }
+        button("Authorize a semantic route") { route(a) }
+        val pending=a.pending(System.currentTimeMillis())
+        text("Eligible now · "+pending.joinToString { it.getString("id") })
+        a.entries("operation.").forEach { op ->
+            val id=op.getString("id")
+            toggle(id,!a.store.getBoolean("stop.$id",false)) {
+                a.store.edit().putBoolean("stop.$id",!it).commit()
+                Opportunity.restore(this)
+            }
+            button("Inspect or revise $id") { route(a,op) }
+        }
+        text("Signed Control integration",true)
+        if(a.held) button("Release Control pause") { a.store.edit().remove("held").commit(); show() }
+        listOf("inspect","pause","resume","cancel","run").forEach { name ->
+            toggle("Allow $name",a.store.getBoolean("bridge.$name",false)) {
+                a.store.edit().putBoolean("bridge.$name",it).commit()
+            }
+        }
+    }
+    private fun route(a:AccountState,op:JSONObject?=null) {
+        val form=op?:obj("id" to "","mode" to "DAILIES","cycle" to "daily","proof" to "",
+            "steps" to JSONArray().put(obj("screen" to "","action" to "","after" to "","final" to true)))
+        dialog("Approve exact labels and postconditions",initial=form.toString(2)) {
+            a.authorize(JSONObject(it))
+            Opportunity.restore(this)
+            show()
+        }
+    }
+    private fun research(a:AccountState) {
+        text("Regional sources",true)
+        button("Save X API bearer token · blank to remove") { dialog("Stored with Android Keystore",true) { XAccess.set(this,it) } }
+        fun add(address:String) {
+            OfficialAcquisition(a).register(address)
+            show()
+        }
+        GameNewsDirectory.candidateSources(profile.id).filter {
+            (a.edition.server=="JP" && it.locale=="ja") || (a.edition.server=="Global" && it.locale=="en")
+        }.forEach { source ->
+            button("Confirm official @${source.handle}") { add("@"+source.handle) }
+        }
+        button("Add trusted official profile, feed or patch page") {
+            dialog("Confirm official source for ${a.edition.key}",hint="@handle or HTTPS URL",save=::add)
+        }
+        val sources=a.news.all.filterKeys { it.startsWith("source.") }
+        if(sources.isEmpty()) text("No confirmed official source for this edition")
+        sources.forEach { (key,value) ->
+            val row=JSONObject(value as String)
+            text(row.getString("address")+" · "+row.getString("status"))
+            if(row.has("next")) text("Next eligible poll · "+Date(row.getLong("next")))
+            button("Stop following") { a.news.edit().remove(key).commit(); show() }
+        }
+        button("Acquire due sources") {
+            work({ check(ResearchResources.admit(this)); OfficialAcquisition(a).poll { ResearchResources.admit(this) } }) { show() }
+        }
+        text("Regional event calendar",true)
+        a.news.all.filterKeys { it.startsWith("event.") }.values.map { JSONObject(it as String) }
+            .sortedByDescending { it.optLong("start") }.forEach { e ->
+                val title=e.optString("title")
+                text(title+" · "+e.getString("status"))
+                if(e.has("end")) text("${Date(e.getLong("start"))} – ${Date(e.getLong("end"))}")
+                text(e.optString("source")+"\n"+e.words("conditions").joinToString("\n"))
+                if(e.optBoolean("confirmed") && e.getLong("end")>System.currentTimeMillis()) button("Authorize participation route") {
+                    route(a,obj("id" to "event_"+e.getString("id"),"mode" to "EVENTS","cycle" to e.getString("id"),
+                        "event" to e.getString("id"),"liveTitle" to title,"proof" to "",
+                        "steps" to JSONArray().put(obj("screen" to title,"action" to "","after" to "","final" to true))))
+                }
+            }
+    }
+    private fun encyclopedia(a:AccountState) {
+        if(profile.id in listOf(22,26)) button("Open legacy catalogue, artwork and personal roster") {
+            startActivity(Intent(this,net.gamecodex.app.MainActivity::class.java).putExtra("codex_account",GameCodexBridge.accountFor(profile.id)))
+        }
+        if(profile.id == -1) button("Inspect NoWorld original operational definitions") {
+            val adapter=NoWorldSource(this)
+            choose("Source operation",adapter.operations()) { op ->
+                fun invoke(input:JSONObject) { book({ adapter.invoke(it,op,input) }) { text(it.toString(2)) } }
+                if(op.endsWith(".knowledge")) invoke(JSONObject())
+                else dialog("Captured NoWorld intelligence context") { invoke(JSONObject(it)) }
+            }
+        }
+        button("Browse knowledge by domain") {
+            choose("Knowledge",Domain.entries.map { it.name }) { browse(Domain.valueOf(it)) }
+        }
+        button("Import sourced mechanics, kits or scenarios") {
+            startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE),82)
+        }
+        browse(Domain.CHARACTER)
+    }
+    private fun browse(domain:Domain) {
+        book({ b -> b.revision to Authority.entries.flatMap { authority ->
+            b.list(domain,authority).map { row -> Triple(authority,row.getString("key"),row.getJSONObject("data").optString("name",row.getString("key"))) }.toList()
+        } }) { (revision,rows) ->
+            text("$domain · ${rows.size}",true)
+            text("Revision $revision")
+            rows.forEach { (authority,key,title) ->
+                button("$title · $authority") {
+                    book({ it.read(domain,authority,key)!! }) { row ->
+                        val image=row.getJSONObject("data").optString("localArt")
+                        if(image.matches(Regex("[a-f0-9]{64}"))) {
+                            val file=File(filesDir,"art/$image")
+                            val options=BitmapFactory.Options().apply { inJustDecodeBounds=true }
+                            BitmapFactory.decodeFile(file.path,options)
+                            options.inJustDecodeBounds=false
+                            while(maxOf(options.outWidth,options.outHeight)/options.inSampleSize.coerceAtLeast(1)>1500)
+                                options.inSampleSize=options.inSampleSize.coerceAtLeast(1)*2
+                            body.addView(ImageView(this).apply { adjustViewBounds=true; setImageBitmap(BitmapFactory.decodeFile(file.path,options)) })
+                        }
+                        text(row.toString(2))
+                    }
+                }
+            }
+        }
+    }
+    override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?) {
+        super.onActivityResult(requestCode,resultCode,data)
+        if(requestCode!=82 || resultCode!=RESULT_OK) return
+        val uri=data?.data?:return
+        book({ b ->
+            val doc=JSONObject(requireNotNull(contentResolver.openInputStream(uri)).bufferedReader().use { it.readText() })
+            require(doc.getString("edition")==b.edition.key)
+            doc.rows("records").count { row ->
+                val authority=Authority.valueOf(row.getString("authority"))
+                require(authority in setOf(Authority.SOURCE,Authority.NORMALIZED,Authority.HYPOTHESIS,Authority.OPINION,Authority.DESIGN))
+                b.publish(Domain.valueOf(row.getString("domain")),authority,row.getString("id"),
+                    row.getString("version"),row.getString("source"),row.getJSONObject("data"))
+            }
+        }) { text("$it changed records") }
+    }
+    private fun lab(a:AccountState) {
+        button("Inspect native engine and resource receipts") { work({ Kernel.request("foundation.inspect") }) { text(it.toString(2)) } }
+        button("Infer linear scaling from observations") {
+            dialog("Input and output pairs, one per line",hint="x,y") { raw ->
+                val points=raw.lines().map { line -> line.split(",").map { it.trim().toLong() }.let { it.first() to it[1] } }
+                work({ Kernel.inferScaling(points) }) { text(it.toString(2)) }
+            }
+        }
+        if(profile.id == -1) button("NoWorld · critical resistance and overflow") {
+            dialog("Base, bonus and resistance in basis points",initial=obj("rate" to 0,"rateBonus" to 0,
+                "rateResistance" to 0,"damage" to 0,"damageBonus" to 0,"damageResistance" to 0).toString(2)) {
+                val input=JSONObject(it)
+                val values=input.keys().asSequence().associateWith { key -> input.getLong(key) }
+                book({ b -> NoWorldSource(this).critical(b,values) }) { result -> text(result.toString(2)) }
+            }
+        }
+        toggle("Recompute scenarios during idle research",a.store.getBoolean("research",false)) {
+            a.store.edit().putBoolean("research",it).commit()
+        }
+        text("Scenario comparisons",true)
+        book({ b -> b.list(Domain.SCENARIO,Authority.NORMALIZED).map { it.getString("key") }.toList() }) { keys ->
+            if(keys.isEmpty()) text("No sourced scenarios for this server. Import one from Codex.")
+            keys.forEach { key ->
+                button("Compare teams · $key") {
+                    book({ b -> ComparativeResearch.compare(b,key) { ResearchResources.admit(this) } }) { text(it.toString(2)) }
+                }
+            }
+        }
+        button("Inspect trials and evidence") { browse(Domain.EXPERIMENT) }
+        button("View simulated tiers and source scenarios") { browse(Domain.SCENARIO) }
+    }
+}
