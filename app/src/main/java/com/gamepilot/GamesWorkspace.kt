@@ -224,7 +224,8 @@ class GamesWorkspace:Activity() {
             }
         }
         text("Signed Control integration",true)
-        if(a.held) button("Release Control pause") { a.store.edit().remove("held").commit(); show() }
+        if(a.store.getBoolean("accountConflict",false)) text("Different player ID observed. Return to the linked account profile to release the hold.")
+        if(a.store.getBoolean("held",false)) button("Release Control pause") { a.store.edit().remove("held").commit(); show() }
         listOf("inspect","pause","resume","cancel","run").forEach { name ->
             toggle("Allow $name",a.store.getBoolean("bridge.$name",false)) {
                 a.store.edit().putBoolean("bridge.$name",it).commit()

@@ -63,10 +63,22 @@ public class MainActivity extends Activity {
         s.setDisplayZoomControls(false);
         s.setSupportZoom(false);
         s.setTextZoom(100);
-        s.setAllowFileAccessFromFileURLs(true);
+        s.setAllowFileAccessFromFileURLs(false);
+        s.setBlockNetworkLoads(true);
         s.setAllowUniversalAccessFromFileURLs(false);
         webView.setWebChromeClient(new WebChromeClient());
         webView.setWebViewClient(new WebViewClient() {
+            @Override public boolean shouldOverrideUrlLoading(WebView view, android.webkit.WebResourceRequest request) {
+                Uri uri=request.getUrl();
+                if (request.isForMainFrame() && request.hasGesture() && "https".equals(uri.getScheme())) {
+                    try { startActivity(new Intent(Intent.ACTION_VIEW, uri)); }
+                    catch (android.content.ActivityNotFoundException ignored) {}
+                }
+                return true;
+            }
+            @Override public android.webkit.WebResourceResponse shouldInterceptRequest(WebView view, android.webkit.WebResourceRequest request) {
+                return PackAccess.resolve(request.getUrl(),codexDir,getAssets());
+            }
             @Override public void onPageFinished(WebView view, String url) {
                 String account = getIntent().getStringExtra("codex_account");
                 if ("global".equals(account) || "jp".equals(account)) {
@@ -285,12 +297,9 @@ public class MainActivity extends Activity {
     }
 
     private void prepareCatalogJs(File root) throws IOException {
-        File json = new File(root, "data/catalog.json");
-        File js = new File(root, "data/catalog.js");
-        if (json.isFile() && !js.isFile()) {
-            String body = new String(Files.readAllBytes(json.toPath()), StandardCharsets.UTF_8);
-            Files.write(js.toPath(), ("window.CODEX_CATALOG=" + body + ";").getBytes(StandardCharsets.UTF_8));
-        }
+        File js=new File(root,"data/catalog.js");
+        byte[] data=PackAccess.script(root);
+        if(!js.isFile()) Files.write(js.toPath(),data);
     }
 
     private static void copyTree(File src, File dst) throws IOException {

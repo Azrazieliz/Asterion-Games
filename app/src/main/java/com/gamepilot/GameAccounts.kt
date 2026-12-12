@@ -13,7 +13,7 @@ object GameAccounts {
                        val playerId: String?, val confirmedAt: Long, val evidence: String)
     private val pattern = Regex(
         "(?i)(?:player\\s*id|account\\s*id|user\\s*id|uid|ユーザー\\s*id|玩家\\s*id)\\s*[:：#]?\\s*([A-Za-z0-9_-]{5,32})")
-    private val candidates = mutableMapOf<Int, Pair<String, Long>>()
+    private val candidates = mutableMapOf<String, Pair<String, Long>>()
 
     fun region(gameId: Int): String = when(gameId) {
         22 -> "JP"
@@ -29,7 +29,7 @@ object GameAccounts {
         } catch (_: Exception) { JSONObject() }
         val matchesPackage = json.optString("package") == game.packageName
         val uid = if (matchesPackage) json.optString("player_id").ifBlank { null } else null
-        return Account(game.id, game.packageName, region(game.id), uid,
+        return Account(game.id, game.packageName, Edition.of(context,game.id).server, uid,
             if (uid == null) 0L else json.optLong("confirmed_at"),
             if (uid == null) "" else json.optString("evidence"))
     }
@@ -56,15 +56,26 @@ object GameAccounts {
         ).distinct()
         if (detected.size != 1) return
         val uid = detected.single()
-        val prior = candidates[game.id]
+        val identity="${game.id}:${game.packageName}"
+        val prior = candidates[identity]
         if (prior?.first == uid && frame.time - prior.second >= 900L) {
+            candidates.remove(identity)
             val previous = current(context, game)
-            if (previous.playerId == uid) return
+            val store=AccountState(context,game).store
+            if (previous.playerId == uid) {
+                if(store.contains("accountConflict")) store.edit().remove("accountConflict").commit()
+                return
+            }
+            if(previous.playerId!=null) {
+                if(!store.contains("accountConflict")) Events.record(context,"${game.title}: different live account, actions held until original account returns")
+                store.edit().putBoolean("accountConflict",true).commit()
+                return
+            }
             val doc = JSONObject().put("package", game.packageName)
                 .put("player_id", uid).put("confirmed_at", frame.time)
                 .put("region", region(game.id)).put("evidence", "repeated_live_uid")
             if (prefs(context).edit().putString(game.id.toString(), doc.toString()).commit())
                 Events.record(context, "Verified account link for ${game.title}: labeled UID observed twice")
-        } else if (prior?.first != uid || frame.time - prior.second >= 900L) candidates[game.id] = uid to frame.time
+        } else if (prior?.first != uid || frame.time - prior.second >= 900L) candidates[identity] = uid to frame.time
     }
 }
