@@ -120,6 +120,7 @@ class LiveVisionService : Service() {
         val image = try { source.acquireLatestImage() } catch (_: Exception) { null } ?: return
         try {
             val now = System.currentTimeMillis()
+            if(!closing && GameAccessibilityService.instance?.playing==true) Movement.observe(image,now)
             if (closing || processing.get() || now - lastTime < 700) return
             processing.set(true)
             lastTime = now

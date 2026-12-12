@@ -168,6 +168,15 @@ class GamesWorkspace:Activity() {
             text(GameCodexBridge.refresh(this,profile.id).toString())
             GameCodexBridge.latest(this,profile.id)?.let { text(it.toString(2)) }
         }
+        toggle("Observe my labeled clicks for 15 minutes",a.store.getLong("demonstrate",0)>System.currentTimeMillis()) { enabled ->
+            val edit=a.store.edit().putLong("demonstrate",if(enabled) System.currentTimeMillis()+900000L else 0L)
+            if(enabled) edit.remove("demonstration")
+            edit.commit()
+        }
+        val example=a.read("demonstration")
+        if(example.has("steps")) button("Review demonstrated transitions") {
+            route(a,example.put("id","").put("mode","DAILIES").put("cycle","daily").put("proof",""))
+        }
         button("Authorize a semantic route") { route(a) }
         val pending=a.pending(System.currentTimeMillis())
         text("Eligible now · "+pending.joinToString { it.getString("id") })
@@ -328,6 +337,25 @@ class GamesWorkspace:Activity() {
                     book({ b -> ComparativeResearch.compare(b,key) { ResearchResources.admit(this) } }) { text(it.toString(2)) }
                 }
             }
+        }
+        button("Investigate competing rules") {
+            book({ b -> b.list(Domain.RULE,Authority.HYPOTHESIS).map { it.getString("key") }.toList() }) { keys ->
+                if(keys.isEmpty()) text("No unresolved rule hypotheses in this edition")
+                else choose("Investigate",keys) { key ->
+                    book({ MechanicInquiry.investigate(it,key) }) { result ->
+                        text(result.toString(2))
+                        if(result.optInt("discriminating_points")>0 && a.game.id>0)
+                            button("Prepare an observation with Gameplay") {
+                                dialog("Exact numeric result label") { label ->
+                                    book({ MechanicInquiry.proposal(it,key,label) }) { draft -> route(a,draft) }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+        button("Reconcile observations") {
+            book({ MechanicInquiry.settle(a,it) }) { browse(Domain.EXPERIMENT) }
         }
         button("Inspect trials and evidence") { browse(Domain.EXPERIMENT) }
         button("View simulated tiers and source scenarios") { browse(Domain.SCENARIO) }

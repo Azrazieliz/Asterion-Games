@@ -10,7 +10,7 @@
         <package android:name="com.asterion.control"/>
         <intent><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent>
     </queries>
-    <application android:allowBackup="false" android:label="@string/app_name" android:theme="@android:style/Theme.Material.NoActionBar" android:usesCleartextTraffic="false">
+    <application android:name=".GamesApplication" android:allowBackup="false" android:label="@string/app_name" android:theme="@android:style/Theme.Material.NoActionBar" android:usesCleartextTraffic="false">
         <provider android:name="com.asterion.bridge.AsterionControlBridgeProvider" android:authorities="${applicationId}.asterion.bridge" android:exported="true" android:grantUriPermissions="false"/>
         <activity android:name=".GamesWorkspace" android:exported="false"/>
         <activity android:name=".AdvancedSettingsActivity" android:exported="false"/>

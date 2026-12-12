@@ -76,6 +76,10 @@ internal class AccountState(val context:Context,val game:GameProfile) {
         if(mode==PlayMode.EVENTS) require(op.getString("event").isNotBlank() && op.getString("liveTitle").isNotBlank())
         if(mode==PlayMode.FARM) require(op.getLong("target")>0 && op.getString("item").isNotBlank() &&
             op.getInt("stamina")>0 && op.getDouble("yield")>0 && op.getString("stage").isNotBlank())
+        op.optJSONObject("trial")?.let { ticket ->
+            require(op.getString("id")=="trial_"+digest(ticket.toString()) && ticket.getString("output").isNotBlank())
+        }
+        require(op.rows("steps").any { it.optBoolean("final") && it.getString("after")==op.getString("proof") })
         save("operation."+op.getString("id"),op)
     }
     companion object {
@@ -137,9 +141,16 @@ internal class SemanticSession(private val account:AccountState) {
             }
         }
         if(trail.isNotEmpty() && visible(op.getString("proof")) && trail.last().optBoolean("final")) {
+            val trial=op.optJSONObject("trial")
+            val measurement=trial?.let { ticket ->
+                val key=ticket.getString("output")
+                val v=LiveUnderstanding.quantities(frame)[key]?:return null
+                if(old==null || LiveUnderstanding.quantities(old)[key]!=v) { proofAt=now; return null }
+                v
+            }
             if(proofAt==0L) proofAt=now
             if(now-proofAt in 500..10000) {
-                val receipt=obj("at" to now,"proof" to op.getString("proof"),"route" to JSONArray(trail),
+                val receipt=obj("at" to now,"proof" to op.getString("proof"),"trial" to trial,"measured" to measurement,"route" to JSONArray(trail),
                     "operation" to op.getString("id"),"session" to session)
                 account.save(account.proofKey(op,now),receipt)
                 trail.forEach { record(op,it,true,now) }
@@ -161,6 +172,9 @@ internal class SemanticSession(private val account:AccountState) {
             if(stamina.toLong()-op.getInt("stamina")<op.optInt("reserve",0).coerceAtLeast(0)) return null
         }
         if(visible(op.getString("proof"))) return null
+        op.optJSONObject("trial")?.let { trial ->
+            if(trail.isEmpty() && (!MechanicInquiry.matches(trial,frame) || !MechanicInquiry.matches(trial,old))) return null
+        }
         for(candidate in op.rows("steps").sortedByDescending {
             account.read("path."+transition(op,it)).optBoolean("admitted")
         }) {
@@ -171,6 +185,7 @@ internal class SemanticSession(private val account:AccountState) {
             fun find(f:LiveFrame)=f.texts.singleOrNull { GameKnowledge.normalize(it.label)==label && !it.bounds.isEmpty }?.bounds
             val rect=find(frame)?:continue
             val priorRect=find(old)?:continue
+            if(Movement.latest?.moving(rect,frame)==true) continue
             if(abs(rect.centerX()-priorRect.centerX())>rect.width()/3 ||
                 abs(rect.centerY()-priorRect.centerY())>rect.height()/3) continue
             val x=rect.exactCenterX()/frame.width

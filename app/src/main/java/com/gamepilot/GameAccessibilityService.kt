@@ -53,9 +53,11 @@ class GameAccessibilityService : AccessibilityService() {
         AutomationNotification.refresh(this)
         if (AutomationControl.running(this)) ScheduledJobs.recover(this).forEach(::enqueue)
     }
+    private val demonstrations by lazy { Demonstrations(this) }
     private var accountLastScanAt = 0L
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val pkg = event?.packageName?.toString()
+        if(!playing && event!=null) demonstrations.observe(event)
         if (event != null && pkg != null &&
             (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
              event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) &&
@@ -70,7 +72,10 @@ class GameAccessibilityService : AccessibilityService() {
                     val live = VisionBus.latest
                     val frame = if (live != null && now - live.time <= 2500L) live
                         else UiTreePerception.snapshot(rootInActiveWindow, resources.displayMetrics)
-                    if (frame != null) GameAccounts.observe(this, candidates.single(), frame)
+                    if (frame != null && frame.time>=foregroundSince && pkg==lastWindowPackage) {
+                        GameAccounts.observe(this,candidates.single(),frame)
+                        if(!playing) demonstrations.after(candidates.single(),frame)
+                    }
                 }
             }
         }
@@ -314,9 +319,10 @@ class GameAccessibilityService : AccessibilityService() {
         wrongAppChecks = 0
         foregroundConfirmed = true
         val live = VisionBus.latest
-        val frame = if (live != null && live.time>=maxOf(foregroundSince,launchStartedAt) &&
+        val visual = if (live != null && live.time>=maxOf(foregroundSince,launchStartedAt) &&
             System.currentTimeMillis() - live.time in 0..2500) live
-            else UiTreePerception.snapshot(rootInActiveWindow, resources.displayMetrics)
+            else null
+        val frame=LiveUnderstanding.fuse(visual,UiTreePerception.snapshot(rootInActiveWindow,resources.displayMetrics))
         if (frame == null || System.currentTimeMillis() - frame.time > 3_000) {
             if (missingFramesSince == 0L) {
                 missingFramesSince = System.currentTimeMillis()
@@ -474,6 +480,7 @@ class GameAccessibilityService : AccessibilityService() {
         val target=active
         if(target==null || !AutomationControl.running(this) || !currentPackageMatches(target) ||
             getSystemService(KeyguardManager::class.java)?.isKeyguardLocked != false ||
+            (lastFrameTime>0 && lastFrameTime<foregroundSince) ||
             (target.adaptive && System.currentTimeMillis()-lastFrameTime !in 0..3000)) {
             done(false); return
         }

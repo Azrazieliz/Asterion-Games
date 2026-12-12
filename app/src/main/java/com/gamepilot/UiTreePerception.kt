@@ -23,7 +23,7 @@ object UiTreePerception {
                 try {
                     val title = node.text?.toString()?.takeIf { it.isNotBlank() }
                         ?: node.contentDescription?.toString()?.takeIf { it.isNotBlank() }
-                    if (title != null && title.length <= 150) {
+                    if (!node.isPassword && node.isVisibleToUser && title != null && title.length <= 150) {
                         val box = Rect()
                         node.getBoundsInScreen(box)
                         if (!box.isEmpty) labels.add(SeenText(title, box))

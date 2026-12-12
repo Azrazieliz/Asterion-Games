@@ -23,10 +23,12 @@ internal fun digest(value:String) = MessageDigest.getInstance("SHA-256")
     .digest(value.toByteArray()).joinToString("") { "%02x".format(it) }
 
 internal object Kernel {
+    @Volatile var loaded=false; private set
     fun request(op:String, body:JSONObject = JSONObject()):JSONObject {
         val raw = try { NativeControlKernel.invoke(body.put("operation",op).toString()) }
         catch (e: LinkageError) { throw IllegalStateException("Native runtime unavailable",e) }
         val answer = JSONObject(requireNotNull(raw))
+        loaded=true
         check(answer.getBoolean("ok")) { answer.optString("error") }
         return answer.getJSONObject("result")
     }
