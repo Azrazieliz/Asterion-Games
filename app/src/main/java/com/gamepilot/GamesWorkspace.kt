@@ -457,6 +457,12 @@ class GamesWorkspace:Activity() {
         }
         val exclusions=result.getJSONObject("excluded")
         exclusions.keys().forEach { text("Unranked · $it · "+exclusions.getString(it)) }
+        if(means.length()>=2) button("Measure substitutions and two-slot synergies") {
+            book({ TeamEffects.study(it,result) { ResearchResources.admit(this) } }) { report ->
+                if(report.rows("pairedInteractions").isEmpty()) text("No matched four-lineup comparison in this study")
+                text(report.toString(2))
+            }
+        }
         if(means.length()<2) text("At least two comparable teams are required for tiers")
         else button("Compare two teams on the same seeds") {
             selectMany("Choose two teams",means.keys().asSequence().toList()) { members ->
@@ -509,11 +515,16 @@ class GamesWorkspace:Activity() {
                 if(encounters.isEmpty()) text("A sourced encounter with a party layout and timeline is required")
                 else choose("Encounter",encounters) { encounter ->
                     book({ ScenarioDesign.eligible(it,encounter) }) { roster ->
-                        selectMany("Eligible roster",roster) { team ->
+                        val owned=AccountKnowledge.roster(a).keys
+                        choose("Roster scope",listOf("All eligible kits","My roster")) { scope ->
+                        val options=if(scope=="My roster") roster.filter { it in owned } else roster
+                        require(options.isNotEmpty()) { "No complete kits with matching identities" }
+                        selectMany("Eligible roster",options) { team ->
                             selectMany("Objectives · minimize damage taken",listOf("damage","taken","hp","absorbed","healing")) { metrics ->
                                 dialog("Number of paired trials") { trials ->
                                     book({ ScenarioDesign.compose(it,encounter,team,metrics,trials.toInt()) }) { show() }
                                 }
+                            }
                             }
                         }
                     }
