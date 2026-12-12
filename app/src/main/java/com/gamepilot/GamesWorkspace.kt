@@ -475,6 +475,26 @@ class GamesWorkspace:Activity() {
         toggle("Recompute scenarios during idle research",a.store.getBoolean("research",false)) {
             a.store.edit().putBoolean("research",it).commit()
         }
+        if(profile.id>0) button("Evaluate progression requirements") {
+            book({ Progression.projects(it) }) { projects ->
+                if(projects.isEmpty()) text("No normalized progression projects for this edition")
+                else choose("Progression target",projects) { key ->
+                    book({ Progression.needs(a,it,key) }) { report ->
+                        report.rows("alternatives").forEachIndexed { index,approach ->
+                            text("Alternative ${index+1}",true)
+                            text(approach.toString(2))
+                            button("Review suggested farming targets") {
+                                AlertDialog.Builder(this).setTitle("Raise existing farming targets?")
+                                    .setMessage(approach.getJSONObject("proposedTargets").toString(2))
+                                    .setPositiveButton("Apply targets") { _,_ -> safe {
+                                        text("Updated ${Progression.apply(a,report,index)} existing routes")
+                                    } }.setNegativeButton("Cancel",null).show()
+                            }
+                        }
+                    }
+                }
+            }
+        }
         button("Build a team comparison") {
             book({ ScenarioDesign.designs(it) }) { encounters ->
                 if(encounters.isEmpty()) text("A sourced encounter with a party layout and timeline is required")
