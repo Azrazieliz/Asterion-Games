@@ -322,6 +322,15 @@ class GamesWorkspace:Activity() {
         button("Add trusted official profile, feed or patch page") {
             dialog("Confirm official source for ${a.edition.key}",hint="@handle or HTTPS URL",save=::add)
         }
+        toggle("Observe repeated in-game announcement text",a.store.getBoolean("bulletins",false)) {
+            a.store.edit().putBoolean("bulletins",it).commit()
+        }
+        button("Inspect captured announcement evidence") { browse(Domain.ANNOUNCEMENT) }
+        a.news.all.filterKeys { it.startsWith("candidate.") }.values.forEach { raw ->
+            val candidate=JSONObject(raw as String)
+            text("Linked from "+candidate.getString("from"))
+            button("Confirm regional source · "+candidate.getString("address")) { add(candidate.getString("address")) }
+        }
         val sources=a.news.all.filterKeys { it.startsWith("source.") }
         if(sources.isEmpty()) text("No confirmed official source for this edition")
         sources.forEach { (key,value) ->

@@ -54,6 +54,7 @@ class GameAccessibilityService : AccessibilityService() {
         AutomationNotification.refresh(this)
         if (AutomationControl.running(this)) ScheduledJobs.recover(this).forEach(::enqueue)
     }
+    private val bulletins=BulletinReader()
     private val demonstrations by lazy { Demonstrations(this) }
     private var accountLastScanAt = 0L
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -75,7 +76,10 @@ class GameAccessibilityService : AccessibilityService() {
                         else UiTreePerception.snapshot(rootInActiveWindow, resources.displayMetrics)
                     if (frame != null && frame.time>=foregroundSince && pkg==lastWindowPackage) {
                         GameAccounts.observe(this,candidates.single(),frame)
-                        if(!playing) demonstrations.after(candidates.single(),frame)
+                        if(!playing) {
+                            demonstrations.after(candidates.single(),frame)
+                            bulletins.observe(AccountState(this,candidates.single()),frame)
+                        }
                     }
                 }
             }
@@ -356,6 +360,7 @@ class GameAccessibilityService : AccessibilityService() {
             return
         }
         val account=AccountState(this,p)
+        bulletins.observe(account,frame)
         if(account.maintenance(frame.time) || account.held) { finish(id); return }
         val objective=account.pending(frame.time).firstOrNull()
         if(semantic?.canYield==true && objective?.optString("mode")!="EVENTS" &&

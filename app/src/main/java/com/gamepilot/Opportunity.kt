@@ -15,23 +15,40 @@ import java.text.Normalizer
 
 internal object Opportunity {
     private val date=Regex("""(20[0-9]{2})[年/.-]([0-9]{1,2})[月/.-]([0-9]{1,2})日?(?:[(][^)]{1,5}[)])?\s*([0-9]{1,2}):([0-9]{2})""")
+    private val shortened=Regex("""^\s*(?:～|~|–|—|から|至|to)\s*([0-9]{1,2})[月/.-]([0-9]{1,2})日?(?:[(][^)]{1,5}[)])?\s*([0-9]{1,2}):([0-9]{2})""",RegexOption.IGNORE_CASE)
+    private fun interval(text:String,zone:ZoneId?):List<Long> {
+        zone?:return emptyList()
+        val matches=date.findAll(text).toList()
+        if(matches.size !in 1..2) return emptyList()
+        return runCatching {
+            val parsed=matches.map { m ->
+                val (year,month,day,hour,minute)=m.groupValues.drop(1).map { it.toInt() }
+                LocalDateTime.of(year,month,day,hour,minute)
+            }.toMutableList()
+            if(parsed.size==1) {
+                val suffix=text.substring(matches.first().range.last+1)
+                val short=shortened.find(suffix)?:return emptyList()
+                val (month,day,hour,minute)=short.groupValues.drop(1).map { it.toInt() }
+                // Omitted end year is usable only inside a single explicit same-year range.
+                if(month<parsed[0].monthValue) return emptyList()
+                parsed.add(LocalDateTime.of(parsed.first().year,month,day,hour,minute))
+            }
+            parsed.map { it.atZone(zone).toInstant().toEpochMilli() }
+        }.getOrDefault(emptyList())
+    }
     fun interpret(edition:Edition,id:String,raw:String,url:String,pin:String,published:String):JSONObject? {
         val text=Normalizer.normalize(raw,Normalizer.Form.NFKC)
         if(!Regex("レイド|イベント|討伐|周年|メンテナンス|raid|event|maintenance|anniversary",RegexOption.IGNORE_CASE).containsMatchIn(text)) return null
         val title=Regex("[「『【“]([^」』】”]+)[」』】”]").findAll(text).map { it.groupValues[1] }
             .filterNot { it in listOf("お知らせ","予告","開催中","重要","イベント") }.distinct().toList()
         val zone=when {
+            Regex("""(UTC|GMT)\s*[+-]|\b(PST|PDT|EST|EDT|CET|CEST)\b""",RegexOption.IGNORE_CASE).containsMatchIn(text) -> null
             text.contains("JST",true) || text.contains("日本時間") -> ZoneId.of("Asia/Tokyo")
             Regex("""\bUTC\b(?!\s*[+-])""").containsMatchIn(text) -> ZoneId.of("UTC")
             edition.server=="JP" && !text.contains("UTC") && !text.contains("GMT") -> ZoneId.of("Asia/Tokyo")
             else -> null
         }
-        val dates=date.findAll(text).mapNotNull { m ->
-            if(zone==null) null else runCatching {
-                val (y,month,d,h,min)=m.groupValues.drop(1).map { it.toInt() }
-                LocalDateTime.of(y,month,d,h,min).atZone(zone).toInstant().toEpochMilli()
-            }.getOrNull()
-        }.toList()
+        val dates=interval(text,zone)
         val state=when {
             Regex("中止|取り止め|開催終了しました|cancelled|canceled|has ended",RegexOption.IGNORE_CASE).containsMatchIn(text) -> "cancelled"
             Regex("延期|未定|postponed",RegexOption.IGNORE_CASE).containsMatchIn(text) -> "postponed"
@@ -44,7 +61,7 @@ internal object Opportunity {
             "status" to state,"confirmed" to (state=="active"),"start" to dates.firstOrNull(),"end" to dates.getOrNull(1),
             "earlyClosure" to Regex("討伐|なくなり次第|raid|上限",RegexOption.IGNORE_CASE).containsMatchIn(text),
             "conditions" to JSONArray(text.lines().filter { Regex("報酬|参加条件|消費|reward|require",RegexOption.IGNORE_CASE).containsMatchIn(it) }),
-            "published" to published,"source" to url,"revision" to pin)
+            "zone" to zone?.id,"published" to published,"source" to url,"revision" to pin)
     }
 
     fun alert(a:AccountState,value:JSONObject) {

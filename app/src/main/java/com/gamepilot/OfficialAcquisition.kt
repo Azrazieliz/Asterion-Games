@@ -91,7 +91,7 @@ internal class OfficialAcquisition(private val account:AccountState) {
         if(address.startsWith("@")) require(GameNewsDirectory.isAcceptableHandle(address.drop(1)))
         else require(URL(address).let { it.protocol=="https" && it.userInfo==null && it.host.isNotEmpty() })
         val key="source."+digest(address)
-        if(!prefs.contains(key)) prefs.edit().putString(key,obj("address" to address,
+        if(!prefs.contains(key)) prefs.edit().remove("candidate."+digest(address)).putString(key,obj("address" to address,
             "edition" to edition.key,"status" to "Owner selected · pending acquisition").toString()).commit()
     }
     fun poll(admit:()->Boolean) {
@@ -120,10 +120,11 @@ internal class OfficialAcquisition(private val account:AccountState) {
     private fun timeline(book:GameBook,s:JSONObject,admit:()->Boolean) {
         val handle=s.getString("address").drop(1)
         fun get(path:String)=JSONObject(String(requireNotNull(read("https://api.x.com/2/$path",true)).first))
-        if(!s.has("uid")) {
+        if(!s.has("uid") || System.currentTimeMillis()-s.optLong("identityChecked")>86400000L) {
             val user=get("users/by/username/$handle").getJSONObject("data")
             require(user.getString("username").equals(handle,true))
-            s.put("uid",user.getString("id"))
+            require(!s.has("uid") || s.getString("uid")==user.getString("id")) { "Publisher identity changed" }
+            s.put("uid",user.getString("id")).put("identityChecked",System.currentTimeMillis())
         }
         val id=s.getString("uid")
         val query=Uri.Builder().appendQueryParameter("max_results","100")
@@ -210,7 +211,7 @@ internal class OfficialAcquisition(private val account:AccountState) {
                     }
                 }
             }
-            else -> ingest(book,address,plain(body),"",address)
+            else -> ingest(book,address,AnnouncementDiscovery.links(account,body,address),"",address)
         }
         s.put("etag",response.second)
     }
