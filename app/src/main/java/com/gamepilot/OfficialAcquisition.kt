@@ -50,6 +50,7 @@ internal class OfficialAcquisition(private val account:AccountState) {
     private val c=account.context
     private val prefs=account.news
     private val edition=account.edition
+    private var registryKey=""
     private class Delay(val until:Long,val status:Int):Exception("HTTP $status")
     private fun read(url:String,x:Boolean=false,etag:String?=null,limit:Int=4*1024*1024):Pair<ByteArray,String>? {
         val u=URL(url)
@@ -98,6 +99,7 @@ internal class OfficialAcquisition(private val account:AccountState) {
             if(!key.startsWith("source.") || !admit()) continue
             val s=JSONObject(raw as String)
             if(s.optLong("next")>System.currentTimeMillis()) continue
+            registryKey=key
             val address=s.getString("address")
             try {
                 GameBook.use(c,edition) { book ->
@@ -229,9 +231,21 @@ internal class OfficialAcquisition(private val account:AccountState) {
         val event=Opportunity.interpret(edition,id,text,url,pin,published)
         if(event!=null || prefs.contains("event.$id")) {
             val value=event?:obj("id" to id,"edition" to edition.key,"status" to "withdrawn","confirmed" to false)
+            value.put("registry",registryKey)
+            val gate=digest(registryKey+"|"+value.optString("title"))
+            if(value.optString("status") in listOf("cancelled","postponed")) {
+                prefs.edit().putString("closed.$gate",id).commit()
+                prefs.all.filterKeys { it.startsWith("event.") }.values.map { JSONObject(it as String) }
+                    .filter { it.optString("registry")==registryKey && it.optString("title")==value.optString("title") }
+                    .forEach { old -> Opportunity.schedule(account,old) }
+            }
+            if(value.optString("status")=="maintenance" && value.has("start") && value.has("end"))
+                prefs.edit().putString("maintenance.$id",value.toString()).commit()
+            else prefs.edit().remove("maintenance.$id").commit()
             book.publish(Domain.EVENT,Authority.NORMALIZED,id,pin,url,value)
             check(prefs.edit().putString("event.$id",value.toString()).commit())
             Opportunity.schedule(account,value)
+            Opportunity.alert(account,value)
         }
     }
 }

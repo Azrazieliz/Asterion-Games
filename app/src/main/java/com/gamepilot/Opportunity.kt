@@ -47,6 +47,29 @@ internal object Opportunity {
             "published" to published,"source" to url,"revision" to pin)
     }
 
+    fun alert(a:AccountState,value:JSONObject) {
+        if(!value.optBoolean("confirmed") || !value.optBoolean("earlyClosure") ||
+            value.optLong("end")<=System.currentTimeMillis() || !a.enabled(PlayMode.EVENTS)) return
+        val id=value.getString("id")
+        val key="alert.$id"
+        if(a.news.getString(key,null)==value.optString("revision")) return
+        val c=a.context
+        val manager=c.getSystemService(android.app.NotificationManager::class.java)?:return
+        if(!manager.areNotificationsEnabled()) return
+        val channel="opportunities"
+        manager.createNotificationChannel(android.app.NotificationChannel(channel,"Time-sensitive events",
+            android.app.NotificationManager.IMPORTANCE_HIGH))
+        val intent=Intent(c,GamesWorkspace::class.java).putExtra("game",a.game.id).putExtra("page","Research")
+        val click=PendingIntent.getActivity(c,a.game.id,intent,PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        try {
+            manager.notify(id,1,android.app.Notification.Builder(c,channel).setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setContentTitle(a.game.title+" · "+value.getString("title"))
+                .setContentText("May close early · "+java.util.Date(value.getLong("start")))
+                .setAutoCancel(true).setContentIntent(click).setTimeoutAfter(value.getLong("end")-System.currentTimeMillis()).build())
+            a.news.edit().putString(key,value.getString("revision")).apply()
+        } catch(_:SecurityException) { Events.record(c,"Event notification permission unavailable") }
+    }
+
     fun restore(c:Context) {
         Profiles.all(c).forEach { game ->
             val account=AccountState(c,game)
@@ -63,7 +86,8 @@ internal object Opportunity {
         val alarm=c.getSystemService(AlarmManager::class.java)?:return
         val token=PendingIntent.getBroadcast(c,0,intent,PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         alarm.cancel(token)
-        if(!event.optBoolean("confirmed") || !AutomationControl.enabled(c) || !a.enabled(PlayMode.EVENTS) ||
+        if(!event.optBoolean("confirmed")) c.getSystemService(android.app.NotificationManager::class.java)?.cancel(id,1)
+        if(!event.optBoolean("confirmed") || a.closed(event) || !AutomationControl.enabled(c) || !a.enabled(PlayMode.EVENTS) ||
             !a.game.enabled || a.game.packageName.isBlank()) return
         val start=maxOf(System.currentTimeMillis()+1000,event.getLong("start"))
         if(start>=event.getLong("end") || a.entries("operation.").none { it.optString("event")==id && a.available(it,start) }) return
@@ -86,7 +110,7 @@ class EventWindowReceiver:BroadcastReceiver() {
         val event=a.event(segments[1])?:return
         if(event.optString("revision")!=intent.getStringExtra("revision") ||
             a.pending(System.currentTimeMillis()).none { it.optString("event")==segments[1] }) return
-        ScheduledJobs.enqueue(context,game)
+        ScheduledJobs.enqueue(context,game,eventOnly=true)
         if(AutomationControl.running(context)) GameAccessibilityService.instance?.enqueue(game)
     }
 }

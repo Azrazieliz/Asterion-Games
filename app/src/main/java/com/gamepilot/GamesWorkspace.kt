@@ -251,7 +251,8 @@ class GamesWorkspace:Activity() {
                 text(title+" · "+e.getString("status"))
                 if(e.has("end")) text("${Date(e.getLong("start"))} – ${Date(e.getLong("end"))}")
                 text(e.optString("source")+"\n"+e.words("conditions").joinToString("\n"))
-                if(e.optBoolean("confirmed") && e.getLong("end")>System.currentTimeMillis()) button("Authorize participation route") {
+                if(a.closed(e)) text("Suspended by a related cancellation or postponement")
+                if(!a.closed(e) && e.optBoolean("confirmed") && e.getLong("end")>System.currentTimeMillis()) button("Authorize participation route") {
                     route(a,obj("id" to "event_"+e.getString("id"),"mode" to "EVENTS","cycle" to e.getString("id"),
                         "event" to e.getString("id"),"liveTitle" to title,"proof" to "",
                         "steps" to JSONArray().put(obj("screen" to title,"action" to "","after" to "","final" to true))))

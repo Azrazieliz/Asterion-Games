@@ -41,11 +41,19 @@ internal class AccountState(val context:Context,val game:GameProfile) {
         return quantity>=op.getLong("target") && store.contains(proofKey(op,now))
     }
     fun event(id:String)=news.getString("event.$id",null)?.let { JSONObject(it) }
+    fun maintenance(now:Long)=news.all.filterKeys { it.startsWith("maintenance.") }.values.any {
+        val window=JSONObject(it as String)
+        news.contains(window.optString("registry")) && now in window.getLong("start") until window.getLong("end")
+    }
+    fun closed(event:JSONObject)=news.contains("closed."+digest(event.optString("registry")+"|"+event.optString("title")))
     fun available(op:JSONObject,now:Long):Boolean {
         val mode=PlayMode.valueOf(op.getString("mode"))
         if(!enabled(mode) || resolved(op,now) || store.getBoolean("stop."+op.getString("id"),false)) return false
         if(mode==PlayMode.EVENTS) {
             val event=event(op.getString("event"))?:return false
+            if(!news.contains(event.optString("registry")) || closed(event) || maintenance(now) ||
+                event.optString("title")!=op.optString("liveTitle") ||
+                event.optString("revision")!=op.optString("approvedRevision")) return false
             if(!event.optBoolean("confirmed") || event.optString("status")!="active" ||
                 event.optString("edition")!=edition.key || now !in event.getLong("start") until event.getLong("end")) return false
         }
@@ -60,7 +68,7 @@ internal class AccountState(val context:Context,val game:GameProfile) {
     }
     fun pending(now:Long):List<JSONObject> {
         val all=entries("operation.")
-        return all.filter { op -> available(op,now) && op.words("depends").all { id ->
+        return all.filter { op -> (!ScheduledJobs.eventOnly(context,game.id) || op.optString("mode")=="EVENTS") && available(op,now) && op.words("depends").all { id ->
             all.any { it.getString("id")==id && resolved(it,now) }
         }}.sortedWith(compareBy<JSONObject> {
             when(it.getString("mode")) { "EVENTS" -> 0; "DAILIES" -> 1; else -> 2 }
@@ -78,7 +86,12 @@ internal class AccountState(val context:Context,val game:GameProfile) {
             require(step.getString("screen").isNotBlank() && step.getString("after").isNotBlank())
             require(!unsafe(step.getString("action")) && step.getString("action").isNotBlank())
         }
-        if(mode==PlayMode.EVENTS) require(op.getString("event").isNotBlank() && op.getString("liveTitle").isNotBlank())
+        if(mode==PlayMode.EVENTS) {
+            val announcement=requireNotNull(event(op.getString("event")))
+            require(announcement.getBoolean("confirmed") && !closed(announcement))
+            require(op.getString("liveTitle")==announcement.getString("title"))
+            op.put("approvedRevision",announcement.getString("revision"))
+        }
         if(mode==PlayMode.FARM) require(op.getLong("target")>0 && op.getString("item").isNotBlank() &&
             op.getInt("stamina")>0 && op.getLong("yield")>0 && op.getDouble("yield")==op.getLong("yield").toDouble() && op.getString("stage").isNotBlank())
         require(op.getString("id") !in op.words("depends"))
@@ -231,6 +244,7 @@ internal class SemanticSession(private val account:AccountState) {
 
 internal fun activeGoals(c:Context,g:GameProfile):List<GameGoal> {
     val account=AccountState(c,g)
+    if(ScheduledJobs.eventOnly(c,g.id)) return emptyList()
     return GoalSettings.get(c,g.id).filter { goal ->
         goal.enabled && when(goal.type) {
             GoalType.FARMING -> g.id !in listOf(22,26) && account.enabled(PlayMode.FARM) &&

@@ -166,11 +166,12 @@ class GameAccessibilityService : AccessibilityService() {
         } ?: return
         queue.remove(p)
         val account=AccountState(this,p)
-        if(account.held) { startNext(); return }
+        if(account.held || account.maintenance(System.currentTimeMillis())) { startNext(); return }
         obligations.clear()
         account.pending(System.currentTimeMillis()).forEach { obligations[account.proofKey(it,System.currentTimeMillis())]=it }
         operationStarted=obligations.isNotEmpty()
         if (!operationStarted && activeGoals(this,p).isEmpty()) {
+            if(ScheduledJobs.eventOnly(this,p.id)) ScheduledJobs.cancel(this,p.id)
             Events.record(this,"No authorized objectives for ${p.title}")
             startNext()
             return
@@ -355,6 +356,7 @@ class GameAccessibilityService : AccessibilityService() {
             return
         }
         val account=AccountState(this,p)
+        if(account.maintenance(frame.time) || account.held) { finish(id); return }
         val objective=account.pending(frame.time).firstOrNull()
         if(objective!=null) {
             obligations[account.proofKey(objective,frame.time)]=objective

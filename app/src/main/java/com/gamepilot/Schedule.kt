@@ -55,7 +55,7 @@ class ScheduleReceiver : BroadcastReceiver() {
         if (!AutomationControl.enabled(context)) return
         Scheduler.schedule(context, p)
         if (!p.enabled || p.packageName.isBlank()) return
-        ScheduledJobs.enqueue(context, p)
+        ScheduledJobs.enqueue(context, p,eventOnly=false)
         if (!AutomationControl.running(context)) {
             Events.record(context, "${p.title}: scheduled while paused; retained without gameplay input")
             return

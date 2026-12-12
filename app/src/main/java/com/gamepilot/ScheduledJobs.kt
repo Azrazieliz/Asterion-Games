@@ -33,9 +33,13 @@ object ScheduledJobs {
         }
         prefs(context).edit().putString(KEY, arr.toString()).commit()
     }
-    @Synchronized fun enqueue(context: Context, game: GameProfile) {
+    fun eventOnly(context:Context,id:Int)=prefs(context).getBoolean("eventOnly.$id",false)
+    @Synchronized fun enqueue(context: Context, game: GameProfile,eventOnly:Boolean?=null) {
         val old = read(context)
-        if (old.none { it.first == game.id }) store(context, old + (game.id to System.currentTimeMillis()))
+        if(old.none { it.first==game.id }) {
+            prefs(context).edit().putBoolean("eventOnly.${game.id}",eventOnly==true).commit()
+            store(context,old+(game.id to System.currentTimeMillis()))
+        } else if(eventOnly==false) prefs(context).edit().remove("eventOnly.${game.id}").commit()
     }
     @Synchronized fun started(context: Context, game: GameProfile) {
         enqueue(context, game)
@@ -45,13 +49,13 @@ object ScheduledJobs {
     @Synchronized fun finished(context: Context, game: GameProfile, verified: Boolean) {
         if (verified) {
             store(context, read(context).filterNot { it.first == game.id })
-            prefs(context).edit().remove("lastAttempt_${game.id}").apply()
+            prefs(context).edit().remove("lastAttempt_${game.id}").remove("eventOnly.${game.id}").apply()
         }
         Events.record(context, "${game.title}: ${if (verified) "job verified and dequeued" else "unfinished job retained for retry"}")
     }
     @Synchronized fun cancel(context:Context,id:Int) {
         store(context,read(context).filterNot { it.first==id })
-        prefs(context).edit().remove("lastAttempt_$id").commit()
+        prefs(context).edit().remove("lastAttempt_$id").remove("eventOnly.$id").commit()
     }
     @Synchronized fun cancelAll(context: Context) {
         store(context, emptyList())
