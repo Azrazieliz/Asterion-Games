@@ -17,6 +17,8 @@ Work only on `work/games-native-implementation-20261213`. Fetch this ref before 
 - Farm routes now accept attempt, stamina and capacity limits. Journaled attempts consume budget before terminal dispatch. Repeated post-action inventory and exact stamina evidence, including zero drops, update empirical route efficiency. Projected plans search alternative yields with co-products and remaining allowances. Incomplete evidence suspends credit. Variable energy costs, regeneration during a run and unobserved balances require reconciliation.
 - Verified 58 JVM tests using the Kotlin compiler and JUnit, including 150 generated economic searches compared with an exhaustive oracle. Two outdated tests expected marginal or sub-threshold paid refreshes. They now enforce the frozen 51-gold rejection, the existing provisional 250-gold guard and the two-refresh limit. Negative prior-spend counts are denied.
 
+- Codex imports stage a revision-bound review and one native author transaction with activity pin recovery. Added export of portable page records, filtered alias search, versioned edition cache and paged details. The JVM suite passed 63 tests. Four warm metadata scans over 30,000 synthetic records took 155 ms on this cloud host. Native transaction durability, cold indexing and device responsiveness still require validation.
+
 ## Open work and continuation
 
 1. Finish the pinned ARM64 Control/WP09 build, check JNI exports, consolidate unit tests and APK signing verification. Compare fingerprints before any future upgrade.

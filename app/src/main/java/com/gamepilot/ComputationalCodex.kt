@@ -98,6 +98,67 @@ internal class GameBook private constructor(val edition:Edition, private val han
         return true
     }
 
+    data class Batch(val editionKey: String, val revision: String, val additions: JSONArray,
+                     val edits: JSONArray, val activities: Set<String>, val unchanged: Int) {
+        val changed get() = additions.length() + edits.length()
+    }
+
+    fun prepare(records: List<CodexTransfer.Record>): Batch {
+        require(records.size in 1..CodexTransfer.CAPACITY)
+        val additions = JSONArray()
+        val edits = JSONArray()
+        val activities = mutableSetOf<String>()
+        val seen = mutableSetOf<String>()
+        var unchanged = 0
+        for ((domain, authority, key, version, source, data) in records) {
+            if (Thread.currentThread().isInterrupted) throw InterruptedException()
+            require(authority in CodexTransfer.portable && key.isNotBlank() && version.isNotBlank() && source.isNotBlank())
+            val id = name(domain, authority, key)
+            require(seen.add(id)) { "Duplicate record $key" }
+            val existing = read(domain, authority, key)
+            val content = obj("edition" to edition.key, "key" to key, "version" to version,
+                "domain" to domain.name, "authority" to authority.name, "source" to source, "data" to data)
+            val fingerprint = digest(content.toString())
+            if (existing?.optString("fingerprint") == fingerprint) {
+                unchanged++
+                continue
+            }
+            if (domain == Domain.ACTIVITY && authority == Authority.NORMALIZED) activities.add(key)
+            content.put("fingerprint", fingerprint).put("recorded", System.currentTimeMillis()).put("parent", revision)
+            val row = obj("id" to id, "value" to content)
+            if (existing == null) additions.put(row.put("type", "core:data").put("refs", JSONArray())
+                .put("authority", "editable")) else edits.put(row)
+        }
+        return Batch(edition.key, revision, additions, edits, activities, unchanged)
+    }
+
+    private fun repairPins(context: Context) {
+        val store = context.getSharedPreferences("official." + edition.key, 0)
+        val pending = store.getStringSet("pendingActivityPins", null) ?: return
+        val edit = store.edit()
+        pending.forEach { key ->
+            val row = read(Domain.ACTIVITY, Authority.NORMALIZED, key)
+            if (row == null) edit.remove("activity.$key")
+            else edit.putString("activity.$key", row.getString("fingerprint"))
+        }
+        check(edit.remove("pendingActivityPins").commit())
+    }
+
+    fun applyBatch(context: Context, batch: Batch): Int {
+        check(batch.editionKey == edition.key && batch.revision == revision) { "Records changed during review. Reopen the import." }
+        if (batch.changed == 0) return 0
+        // Suspend old authorizations before applying replacements. After interruption
+        // the next open rebuilds these pins from the actual committed revision.
+        if (batch.activities.isNotEmpty()) {
+            val edit = context.getSharedPreferences("official." + edition.key, 0).edit()
+            batch.activities.forEach { edit.remove("activity.$it") }
+            check(edit.putStringSet("pendingActivityPins", batch.activities).commit())
+        }
+        commit("author", obj("objects" to batch.additions, "edits" to batch.edits))
+        repairPins(context)
+        return batch.changed
+    }
+
     // Only host-generated syntax enters compileAdd. Received values are operands.
     fun calculate(expression:String, inputs:Map<String,Long>):Long {
         require(expression.matches(Regex("[a-zA-Z0-9_ +*/%()\\-]+")) && !expression.contains("//") && !expression.contains("/*"))
@@ -122,7 +183,11 @@ internal class GameBook private constructor(val edition:Edition, private val han
                 val options = obj("compute" to true,"edit" to true,"presentation" to false)
                 if(!path.exists()) options.put("create",obj("id" to edition.game))
                 val handle = Kernel.request("foundation.package.open",obj("path" to path.path,"options" to options)).getLong("handle")
-                try { block(GameBook(edition,handle)) }
+                try {
+                    val book = GameBook(edition, handle)
+                    book.repairPins(c)
+                    block(book)
+                }
                 finally { Kernel.request("foundation.package.close",obj("handle" to handle)) }
             }
     }

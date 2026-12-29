@@ -102,6 +102,8 @@ class GamesWorkspace:Activity() {
                 override fun onItemSelected(parent:AdapterView<*>?,view:View?,position:Int,rowId:Long) {
                     if (profile.id != choices[position].id) {
                         profile = Profiles.all(this@GamesWorkspace).firstOrNull { it.id == choices[position].id } ?: noWorld
+                        selectedDomain = Domain.CHARACTER
+                        query = ""; layer = null; offset = 0
                         page="Codex"; show()
                     }
                 }
@@ -126,6 +128,7 @@ class GamesWorkspace:Activity() {
     override fun onDestroy() { generation++; worker.shutdownNow(); super.onDestroy() }
     private fun show() {
         generation++
+        (body.parent as? ScrollView)?.scrollTo(0, 0)
         body.removeAllViews()
         val a=account
         text("$page   /   ${a.edition.server}",true)
@@ -412,73 +415,190 @@ class GamesWorkspace:Activity() {
             }
         }
         button("Browse knowledge by domain") {
-            choose("Knowledge",Domain.entries.map { it.name }) { browse(Domain.valueOf(it)) }
+            choose("Knowledge",Domain.entries.map { it.name }) {
+                selectedDomain = Domain.valueOf(it)
+                query = ""; layer = null; offset = 0; show()
+            }
         }
         button("Import sourced mechanics, kits or scenarios") {
             startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE),82)
         }
-        browse(Domain.CHARACTER)
+        browse(selectedDomain)
     }
-    private fun browse(domain:Domain) {
-        book({ b -> b.revision to Authority.entries.flatMap { authority ->
-            b.list(domain,authority).map { row -> Triple(authority,row.getString("key"),row.getJSONObject("data").optString("name",row.getString("key"))) }.toList()
-        } }) { (revision,rows) ->
-            text("$domain · ${rows.size}",true)
-            text("Revision $revision")
-            rows.forEach { (authority,key,title) ->
-                button("$title · $authority") {
-                    book({ it.read(domain,authority,key)!! }) { row ->
-                        val image=row.getJSONObject("data").optString("localArt")
-                        if(image.matches(Regex("[a-f0-9]{64}"))) {
-                            val file=File(filesDir,"art/$image")
-                            val options=BitmapFactory.Options().apply { inJustDecodeBounds=true }
-                            BitmapFactory.decodeFile(file.path,options)
-                            options.inJustDecodeBounds=false
-                            while(maxOf(options.outWidth,options.outHeight)/options.inSampleSize.coerceAtLeast(1)>1500)
-                                options.inSampleSize=options.inSampleSize.coerceAtLeast(1)*2
-                            body.addView(ImageView(this).apply { adjustViewBounds=true; setImageBitmap(BitmapFactory.decodeFile(file.path,options)) })
-                        }
-                        if(domain==Domain.ACTIVITY && authority==Authority.NORMALIZED && profile.id>0) {
-                            val a=account
-                            val template=row.getJSONObject("data").optJSONObject("route")
-                            if(template!=null) button("Use sourced activity · review authorization") {
-                                val proposed=JSONObject(template.toString()).put("ruleKey",key).put("rulePin",row.getString("fingerprint"))
-                                    .put("version",row.getString("version"))
-                                route(a,proposed)
-                            }
-                        }
-                        if(domain==Domain.CHARACTER && authority==Authority.NORMALIZED && profile.id>0) {
-                            button("Add to personal roster") {
-                                AccountKnowledge.character(account,key,obj("owned" to true,"name" to title))
-                                text("Added to personal roster")
-                            }
-                        }
-                        text(row.toString(2))
+    private var exportBytes: ByteArray? = null
+    private var selectedDomain = Domain.CHARACTER
+    private var query = ""
+    private var layer: Authority? = null
+    private var offset = 0
+
+    private fun browse(domain: Domain) {
+        val filter = layer
+        val search = query
+        val start = offset
+        val window = 24
+        val title = domain.name.lowercase().replaceFirstChar { it.uppercase() }
+        text(title, true)
+        val find = EditText(this).apply {
+            hint = "Search names, aliases, identifiers or versions"
+            setText(search)
+            isSingleLine = true
+            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
+            setOnEditorActionListener { _, action, _ ->
+                if (action != android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH) false
+                else { query = text.toString().trim(); offset = 0; show(); true }
+            }
+        }
+        body.addView(find)
+        val row = LinearLayout(this)
+        body.addView(row)
+        button("Search", row) { query = find.text.toString().trim(); offset = 0; show() }
+        button(filter?.name?.lowercase() ?: "All evidence", row) {
+            choose("Evidence", listOf("All evidence") + Authority.entries.map { it.name.lowercase() }) { value ->
+                layer = Authority.entries.singleOrNull { it.name.lowercase() == value }
+                query = find.text.toString().trim()
+                offset = 0
+                show()
+            }
+        }
+        book({ b -> b.revision to b.search(domain, filter, search, start, window) }) { (revision, result) ->
+            if (result.total == 0) {
+                text(if (filter != null || search.isNotBlank()) "No matches. Try another name or evidence type."
+                    else "No $title records yet. Import a sourced file or add a source in Research.")
+                if (filter != null || search.isNotBlank()) button("Clear filters") {
+                    query = ""; layer = null; offset = 0; show()
+                }
+                return@book
+            }
+            text("${start + 1}–${start + result.rows.size} of ${result.total} · $title")
+            if (start > 0) button("Previous page") { offset = (start - window).coerceAtLeast(0); show() }
+            for (hit in result.rows) {
+                button("${hit.title}  ·  ${hit.authority.name.lowercase()}  ·  ${hit.version}") {
+                    detail(domain, hit.authority, hit.key, hit.title, revision)
+                }
+            }
+            if (start + result.rows.size < result.total) button("Next page") { offset += window; show() }
+            if (result.rows.any { it.authority in CodexTransfer.portable }) {
+                button("Export portable records on this page") {
+                    book({ b ->
+                        check(b.revision == revision) { "Records changed. Refresh this page first." }
+                        CodexTransfer.encode(b.edition, result.rows.asSequence()
+                            .filter { it.authority in CodexTransfer.portable }.map { hit ->
+                                val value = requireNotNull(b.read(domain, hit.authority, hit.key))
+                                CodexTransfer.Record(domain, hit.authority, hit.key, hit.version,
+                                    value.getString("source"), value.getJSONObject("data"))
+                            })
+                    }) { bytes ->
+                        exportBytes = bytes
+                        startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/json")
+                            .addCategory(Intent.CATEGORY_OPENABLE)
+                            .putExtra(Intent.EXTRA_TITLE, "${account.edition.key}-$title-$start.json"), 83)
                     }
                 }
             }
         }
     }
-    override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?) {
-        super.onActivityResult(requestCode,resultCode,data)
-        if(requestCode!=82 || resultCode!=RESULT_OK) return
-        val uri=data?.data?:return
+
+    private fun detail(domain: Domain, authority: Authority, key: String, title: String, revision: String) {
+        generation++
+        (body.parent as? ScrollView)?.scrollTo(0, 0)
+        body.removeAllViews()
+        button("‹ Back to results") { show() }
+        text(title, true)
         book({ b ->
-            val doc=JSONObject(requireNotNull(contentResolver.openInputStream(uri)).bufferedReader().use { it.readText() })
-            require(doc.getString("edition")==b.edition.key)
-            doc.rows("records").count { row ->
-                val authority=Authority.valueOf(row.getString("authority"))
-                require(authority in setOf(Authority.SOURCE,Authority.NORMALIZED,Authority.HYPOTHESIS,Authority.OPINION,Authority.DESIGN))
-                val domain=Domain.valueOf(row.getString("domain"))
-                val key=row.getString("id")
-                val changed=b.publish(domain,authority,key,row.getString("version"),row.getString("source"),row.getJSONObject("data"))
-                if(domain==Domain.ACTIVITY && authority==Authority.NORMALIZED) {
-                    val pin=b.read(domain,authority,key)!!.getString("fingerprint")
-                    getSharedPreferences("official."+b.edition.key,0).edit().putString("activity."+key,pin).commit()
+            check(b.revision == revision) { "Records changed. Return to the results to refresh." }
+            val row = requireNotNull(b.read(domain, authority, key))
+            val image = row.getJSONObject("data").optString("localArt")
+            val bitmap = if (image.matches(Regex("[a-f0-9]{64}"))) {
+                val file = File(filesDir, "art/$image")
+                val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(file.path, options)
+                options.inJustDecodeBounds = false
+                options.inSampleSize = 1
+                while (maxOf(options.outWidth, options.outHeight) / options.inSampleSize > 1500)
+                    options.inSampleSize *= 2
+                BitmapFactory.decodeFile(file.path, options)
+            } else null
+            row to bitmap
+        }) { (row, bitmap) ->
+            if (bitmap != null) body.addView(ImageView(this).apply {
+                adjustViewBounds = true; contentDescription = title; setImageBitmap(bitmap)
+            })
+            text("${authority.name.lowercase()} · ${row.getString("version")}")
+            val data = row.getJSONObject("data")
+            if (domain == Domain.ACTIVITY && authority == Authority.NORMALIZED && profile.id > 0) {
+                data.optJSONObject("route")?.let { template ->
+                    button("Review activity before authorizing") {
+                        route(account, JSONObject(template.toString()).put("ruleKey", key)
+                            .put("rulePin", row.getString("fingerprint")).put("version", row.getString("version")))
+                    }
                 }
-                changed
             }
-        }) { text("$it changed records") }
+            if (domain == Domain.CHARACTER && authority == Authority.NORMALIZED && profile.id > 0) {
+                button("Add to personal roster") {
+                    AccountKnowledge.character(account, key, obj("owned" to true, "name" to title))
+                    text("Added to personal roster")
+                }
+            }
+            val readable = data.keys().asSequence().filterNot { it in setOf("localArt", "name", "route") }.sorted()
+            for (field in readable) {
+                val value = data.get(field)
+                val label = field.replace('_', ' ').replaceFirstChar { it.uppercase() }
+                when (value) {
+                    is JSONObject, is JSONArray -> button(label) {
+                        val content = describe(value)
+                        AlertDialog.Builder(this).setTitle(label).setMessage(content).setPositiveButton("Close", null).show()
+                    }
+                    else -> text("$label · $value")
+                }
+            }
+            button("Source and revision") {
+                AlertDialog.Builder(this).setTitle("Evidence").setMessage(row.getString("source") +
+                    "\n\n" + Date(row.getLong("recorded")) + "\n" + row.getString("fingerprint"))
+                    .setPositiveButton("Close", null).show()
+            }
+        }
+    }
+
+    private fun describe(value: Any): String = when (value) {
+        is JSONObject -> value.keys().asSequence().joinToString("\n") { key ->
+            key.replace('_', ' ').replaceFirstChar { it.uppercase() } + " · " + describe(value.get(key))
+        }
+        is JSONArray -> (0 until value.length()).joinToString("\n\n") { describe(value.get(it)) }
+        else -> value.toString()
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 83) {
+            val bytes = exportBytes
+            exportBytes = null
+            if (resultCode != RESULT_OK) return
+            val uri = data?.data ?: return
+            if (bytes == null) { text("Export interrupted. Select the records again."); return }
+            work({ requireNotNull(contentResolver.openOutputStream(uri, "wt")).use { it.write(bytes) } }) {
+                text("Exported ${bytes.size} bytes")
+            }
+            return
+        }
+        if (requestCode != 82 || resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        book({ b ->
+            val records = requireNotNull(contentResolver.openInputStream(uri)).use { CodexTransfer.read(it, b.edition) }
+            b.prepare(records)
+        }) { batch ->
+            if (batch.changed == 0) { text("All ${batch.unchanged} records are current."); return@book }
+            AlertDialog.Builder(this).setTitle("Import into ${profile.title} · ${account.edition.server}?")
+                .setMessage("${batch.additions.length()} new · ${batch.edits.length()} replacements · ${batch.unchanged} unchanged\n" +
+                    "${batch.activities.size} activity definitions changed. Review affected routes before using them again.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Import") { _, _ ->
+                    book({ it.applyBatch(applicationContext, batch) }) { count ->
+                        offset = 0
+                        show()
+                        Toast.makeText(this, "Imported $count records", Toast.LENGTH_SHORT).show()
+                    }
+                }.show()
+        }
     }
     private fun selectMany(title:String,options:List<String>,apply:(List<String>)->Unit) {
         val flags=BooleanArray(options.size)
