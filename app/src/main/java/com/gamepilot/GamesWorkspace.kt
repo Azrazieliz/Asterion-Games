@@ -630,16 +630,48 @@ class GamesWorkspace:Activity() {
         text(result.getString("context")+" · "+result.getInt("trials")+" paired trials",true)
         val labels=result.rows("metrics").map { it.getString("name") }
         val means=result.getJSONObject("means")
-        for(front in result.rows("simulatedFronts")) {
-            text(front.getString("tier")+" · Simulated",true)
-            for(name in front.words("members")) {
-                text(name)
-                val values=means.getJSONArray(name)
-                text(labels.mapIndexed { i,k -> "$k  %.2f".format(values.getDouble(i)) }.joinToString("    "))
+        val errors=result.optJSONObject("standardErrors")
+        val n=result.optJSONArray("evaluated")?.length()
+        if(n!=null) {
+            val method=when {
+                !result.optBoolean("adaptive") -> "Supplied candidates"
+                result.getBoolean("exhaustive") -> "All slot assignments"
+                else -> "Adaptive sample · other assignments may rank higher"
             }
+            text("$method\n$n of ${result.getString("space")} evaluated · ${means.length()} valid")
+        }
+        text("Simulated means ± standard error. Each tier groups tradeoffs across the chosen objectives. One trial cannot estimate uncertainty.")
+        val tiers=result.rows("simulatedFronts").flatMap { front ->
+            front.words("members").map { front.getString("tier") to it }
         }
         val exclusions=result.getJSONObject("excluded")
-        exclusions.keys().forEach { text("Unranked · $it · "+exclusions.getString(it)) }
+        val rows=tiers+exclusions.keys().asSequence().map { "" to it }.toList()
+        fun display(start:Int) {
+            val end=minOf(start+20,rows.size)
+            for(i in start until end) {
+                val (tier,name)=rows[i]
+                if(tier.isEmpty()) {
+                    text("Unranked · $name · "+exclusions.getString(name))
+                    continue
+                }
+                text("$tier   $name",true)
+                val values=means.getJSONArray(name)
+                val se=errors?.optJSONArray(name)
+                text(labels.mapIndexed { index,k ->
+                    val uncertainty=if(se==null || se.isNull(index)) "" else " ± %.2f".format(se.getDouble(index))
+                    "$k  %.2f".format(values.getDouble(index))+uncertainty
+                }.joinToString("    "))
+            }
+            if(end<rows.size) {
+                val more=Button(this).apply {
+                    isAllCaps=false
+                    text="Show more · $end of ${rows.size}"
+                    setOnClickListener { body.removeView(this); safe { display(end) } }
+                }
+                body.addView(more)
+            }
+        }
+        display(0)
         if(means.length()>=2) button("Measure substitutions and two-slot synergies") {
             book({ TeamEffects.study(it,result) { ResearchResources.admit(this) } }) { report ->
                 if(report.rows("pairedInteractions").isEmpty()) text("No matched four-lineup comparison in this study")
@@ -650,7 +682,15 @@ class GamesWorkspace:Activity() {
         else button("Compare two teams on the same seeds") {
             selectMany("Choose two teams",means.keys().asSequence().toList()) { members ->
                 require(members.size==2)
-                book({ ScenarioDesign.paired(it,result,members.first(),members.last()) }) { text(it.toString(2)) }
+                book({ ScenarioDesign.paired(it,result,members.first(),members.last()) }) { comparison ->
+                    text("${members.first()} minus ${members.last()}",true)
+                    comparison.rows("differences").forEach { delta ->
+                        val metric=delta.getString("metric")
+                        val se=if(delta.has("standardError")) " ± %.2f".format(delta.getDouble("standardError")) else ""
+                        text("$metric   %+.2f".format(delta.getDouble("delta"))+se+"\n"+
+                            "${delta.getInt("higher")} higher  ·  ${delta.getInt("equal")} equal  ·  ${delta.getInt("lower")} lower")
+                    }
+                }
             }
         }
     }
@@ -704,8 +744,18 @@ class GamesWorkspace:Activity() {
                         require(options.isNotEmpty()) { "No complete kits with matching identities" }
                         selectMany("Eligible roster",options) { team ->
                             selectMany("Objectives · minimize damage taken",listOf("damage","taken","hp","absorbed","healing")) { metrics ->
-                                dialog("Number of paired trials") { trials ->
-                                    book({ ScenarioDesign.compose(it,encounter,team,metrics,trials.toInt()) }) { show() }
+                                require(metrics.isNotEmpty()) { "Choose at least one objective" }
+                                dialog("Paired trials per team",initial="8") { trials ->
+                                    val count=trials.toInt()
+                                    require(count>0)
+                                    dialog("Maximum slot assignments",initial="64",hint="Search budget") { limit ->
+                                        val budget=limit.toInt()
+                                        require(budget>=2) { "Compare at least two assignments" }
+                                        book({ b ->
+                                            val study=ScenarioDesign.compose(b,encounter,team,metrics,count,budget)
+                                            ComparativeResearch.compare(b,study) { ResearchResources.admit(this) }
+                                        },::ranking)
+                                    }
                                 }
                             }
                             }

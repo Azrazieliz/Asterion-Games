@@ -16,40 +16,38 @@ internal object ScenarioDesign {
         }.map { it.getString("key") }.sorted().toList()
     }
 
-    fun compose(book:GameBook,key:String,choices:List<String>,metrics:List<String>,trials:Int):String {
+    fun compose(book:GameBook,key:String,choices:List<String>,metrics:List<String>,trials:Int,budget:Int=64,seed:Long=0):String {
         val encounter=requireNotNull(book.read(Domain.ENCOUNTER,Authority.NORMALIZED,key))
         val data=encounter.getJSONObject("data")
         val party=data.rows("party")
-        require(choices.distinct().size==choices.size && party.isNotEmpty() && choices.size>party.size)
-        require(metrics.isNotEmpty() && trials>0)
-        val candidates=JSONArray()
-        fun assign(selected:List<String>,start:Int) {
-            if(Thread.currentThread().isInterrupted) throw InterruptedException()
-            if(selected.size==party.size) {
-                val slots=JSONArray(party.mapIndexed { i,position ->
-                    JSONObject(position.toString()).put("character",selected[i])
-                })
-                candidates.put(obj("id" to selected.joinToString(" + "),"slots" to slots))
-                return
-            }
-            for(i in start..choices.size-(party.size-selected.size)) assign(selected+choices[i],i+1)
-        }
-        var count=java.math.BigInteger.ONE
-        for(i in 1..party.size) count=count.multiply((choices.size-i+1).toBigInteger()).divide(i.toBigInteger())
-        val runtime=Runtime.getRuntime()
-        val free=runtime.maxMemory()-runtime.totalMemory()+runtime.freeMemory()
-        val estimate=count*(party.toString().length*10L+2048L+trials.toLong()*metrics.size*32L).toBigInteger()
-        require(estimate<(free/2).toBigInteger()) { "Roster combinations exceed available memory. Select fewer characters or trials." }
-        assign(emptyList(),0)
+        require(metrics.isNotEmpty() && trials>0 && budget >= 2)
+        require(eligible(book,key).toHashSet().containsAll(choices)) { "Kit or encounter changed" }
+        val search=LineupSearch(choices,party.size,budget,seed)
+        require(search.space > java.math.BigInteger.ONE) { "Select enough members for two assignments" }
+        checkResources(party,search.space.min(budget.toBigInteger()).toInt(),trials,metrics.size)
+        val design=obj("members" to JSONArray(choices),"positions" to JSONArray(party),
+            "budget" to budget,"seed" to seed)
         val ranking=metrics.map { obj("name" to it,"maximize" to (it!="taken")) }
         val plan=obj("context" to data.getString("context"),"side" to data.getString("side"),
             "metrics" to JSONArray(ranking),"seeds" to JSONArray((0 until trials).toList()),
-            "battle" to data.getJSONObject("battle"),"candidates" to candidates,"encounter" to key,
+            "battle" to data.getJSONObject("battle"),"search" to design,"encounter" to key,
             "encounterPin" to encounter.getString("fingerprint"))
         val id="study-"+digest(plan.toString()).take(20)
         book.publish(Domain.SCENARIO,Authority.NORMALIZED,id,encounter.getString("version"),
             encounter.getString("source"),plan)
         return id
+    }
+
+    fun checkResources(party:List<JSONObject>,count:Int,trials:Int,metrics:Int) {
+        require(party.isNotEmpty() && party.map { it.getString("id") }.distinct().size==party.size)
+        require(count>0 && trials>0 && metrics>0)
+        val runtime=Runtime.getRuntime()
+        val free=runtime.maxMemory()-runtime.totalMemory()+runtime.freeMemory()
+        // Only one candidate's trials are needed in memory while ranking.
+        // Leave headroom for the engine, sample JSON and the current trace.
+        val estimate=count.toBigInteger()*(party.toString().length*10L+2048L+metrics*256L).toBigInteger()+
+            trials.toBigInteger()*(128L+metrics*64L).toBigInteger()
+        require(estimate<(free/3).toBigInteger()) { "Reduce the number of evaluations or paired trials for available memory" }
     }
 
     fun paired(book:GameBook,result:JSONObject,left:String,right:String):JSONObject {
@@ -61,7 +59,7 @@ internal object ScenarioDesign {
         require(a.length()==b.length() && a.length()>0)
         val measures=result.rows("metrics").mapIndexed { index,metric ->
             val differences=(0 until a.length()).map { i ->
-                a.getJSONArray(i).getDouble(index)-b.getJSONArray(i).getDouble(index)
+                (a.getJSONArray(i).getLong(index).toBigInteger()-b.getJSONArray(i).getLong(index).toBigInteger()).toDouble()
             }
             val mean=differences.average()
             val n=differences.size

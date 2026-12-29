@@ -23,6 +23,8 @@ Work only on `work/games-native-implementation-20261213`. Fetch this ref before 
 
 - Scheduled attempts retain package and edition identity, trigger scope and cooldown through recovery. Mismatched and legacy jobs require review in Gameplay. Rejected queue writes block launch. All 70 JVM tests passed, including persistence round trips, interrupted recovery and corrupt queue rejection. Device restart behavior still needs instrumentation.
 
+- Team studies now enumerate small position assignments and adaptively sample bigger spaces using non-dominated team substitutions, swaps and seeded exploration. Exact totals determine fronts. Coverage, rejected candidates and standard errors are visible. All 75 JVM tests passed, including 100 generated Pareto comparisons, a 50,000-member roster with interrupted search replay, and near-Long-limit statistics. Physical-device simulation performance remains unmeasured.
+
 ## Open work and continuation
 
 1. Finish the pinned ARM64 Control/WP09 build, check JNI exports, consolidate unit tests and APK signing verification. Compare fingerprints before any future upgrade.

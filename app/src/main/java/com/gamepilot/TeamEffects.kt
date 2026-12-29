@@ -12,7 +12,8 @@ internal object TeamEffects {
         require(report.getString("scenarioPin")==plan.getString("fingerprint")) { "Scenario changed" }
         val evidence=report.getJSONObject("evidence")
         val metrics=report.rows("metrics")
-        val lineups=plan.getJSONObject("data").rows("candidates").mapNotNull { candidate ->
+        val evaluated=if(report.has("evaluated")) report.rows("evaluated") else plan.getJSONObject("data").rows("candidates")
+        val lineups=evaluated.mapNotNull { candidate ->
             val id=candidate.getString("id")
             if(!evidence.has(id)) return@mapNotNull null
             val slots=candidate.rows("slots").associate { slot ->

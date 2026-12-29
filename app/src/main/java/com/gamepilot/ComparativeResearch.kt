@@ -1,5 +1,6 @@
 package com.gamepilot
 
+import java.math.BigInteger
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -23,6 +24,7 @@ internal object ComparativeResearch {
             "Encounter revised. Recompose this study."
         }
         val metricsUsed=plan.rows("metrics")
+        metricsUsed.forEach { it.getBoolean("maximize") }
         require(metricsUsed.isNotEmpty() && metricsUsed.all { it.getString("name") in metrics })
         val seeds=plan.getJSONArray("seeds")
         require(seeds.length()>0 && (0 until seeds.length()).map { seeds.getLong(it) }.distinct().size==seeds.length())
@@ -31,7 +33,12 @@ internal object ComparativeResearch {
         val scores=linkedMapOf<String,List<Double>>()
         val excluded=JSONObject()
         val evidence=JSONObject()
-        for(candidate in candidates) {
+        val totals=linkedMapOf<String,List<BigInteger>>()
+        val errors=JSONObject()
+        val evaluated=JSONArray()
+        fun evaluate(candidate: JSONObject): List<BigInteger>? {
+            if(!admit() || Thread.currentThread().isInterrupted) throw InterruptedException("Study deferred")
+            evaluated.put(candidate)
             val name=candidate.getString("id")
             val resolved=runCatching {
                 val pins=JSONArray()
@@ -61,40 +68,67 @@ internal object ComparativeResearch {
                 val runKey=digest(record.getString("fingerprint")+pins.toString()+name+"battle-v2")
                 val checkpoint=book.read(Domain.EXPERIMENT,Authority.SIMULATION,runKey)?.getJSONObject("data") ?: JSONObject()
                 val samples=checkpoint.optJSONArray("samples") ?: JSONArray()
+                require(samples.length() <= seeds.length())
+                var saved=samples.length()
+                fun save() {
+                    if(saved==samples.length()) return
+                    book.publish(Domain.EXPERIMENT,Authority.SIMULATION,runKey,version,key,checkpoint)
+                    saved=samples.length()
+                }
                 while(samples.length()<seeds.length()) {
-                    if(!admit()) throw InterruptedException("Retained at trial ${samples.length()}")
+                    if(!admit() || Thread.currentThread().isInterrupted) {
+                        save()
+                        throw InterruptedException("Retained at trial ${samples.length()}")
+                    }
                     val seed=seeds.getLong(samples.length())
                     val output=BattleLab(book,combat,seed).run()
                     samples.put(JSONArray(metricsUsed.map { measure(output,it.getString("name"),plan.getString("side")) }))
                     checkpoint.put("samples",samples).put("last",output).put("seed",seed).put("pins",pins)
-                    book.publish(Domain.EXPERIMENT,Authority.SIMULATION,runKey,version,key,checkpoint)
+                    if(samples.length()==1 || samples.length()-saved>=32) save()
                 }
+                save()
+                val stats=metricsUsed.indices.map { index ->
+                    TrialSummary.of(samples.length()) { samples.getJSONArray(it).getLong(index) }
+                }
+                scores[name]=stats.map { it.mean }
+                errors.put(name,JSONArray(stats.map { it.standardError ?: JSONObject.NULL }))
                 evidence.put(name,runKey)
-                metricsUsed.indices.map { index ->
-                    (0 until samples.length()).map { samples.getJSONArray(it).getDouble(index) }.average()
-                }
+                stats.mapIndexed { i,stat -> if(metricsUsed[i].getBoolean("maximize")) stat.total else -stat.total }
             }
-            resolved.onSuccess { scores[name]=it }.onFailure {
+            resolved.onSuccess { totals[name]=it }.onFailure {
                 if(it is InterruptedException || it is Error) throw it
                 excluded.put(name,it.message?:it.javaClass.simpleName)
             }
+            return resolved.getOrNull()
         }
-        // Pareto fronts have no weights. Incomparable tradeoffs remain in the same front.
-        fun dominates(a:List<Double>,b:List<Double>):Boolean {
-            val signs=a.indices.map { i ->
-                a[i].compareTo(b[i]) * if(metricsUsed[i].getBoolean("maximize")) 1 else -1
+        var space=candidates.size.toBigInteger()
+        val design=plan.optJSONObject("search")
+        if(design!=null) {
+            require(candidates.isEmpty()) { "Ambiguous roster design" }
+            val party=design.rows("positions")
+            val budget=design.getInt("budget")
+            val engine=LineupSearch(design.words("members"),party.size,budget,design.getLong("seed"))
+            space=engine.space
+            ScenarioDesign.checkResources(party,space.min(budget.toBigInteger()).toInt(),seeds.length(),metricsUsed.size)
+            engine.run { team ->
+                val slots=JSONArray(party.mapIndexed { i,position ->
+                    JSONObject(position.toString()).put("character",team[i])
+                })
+                val id=team.joinToString(" + ") { it.replace("%","%25").replace("+","%2B") }
+                evaluate(obj("id" to id,"slots" to slots))
             }
-            return signs.all { it>=0 } && signs.any { it>0 }
+        } else {
+            require(candidates.isNotEmpty())
+            candidates.forEach { evaluate(it) }
         }
-        val remaining=scores.keys.toMutableSet()
         val fronts=JSONArray()
-        while(remaining.isNotEmpty()) {
-            val leaders=remaining.filter { id -> remaining.none { other -> dominates(scores.getValue(other),scores.getValue(id)) } }
+        for(leaders in LineupSearch.fronts(totals)) {
             val label=listOf("EX","SSS","SS","S","A","B","C","D").getOrNull(fronts.length())?:"Front ${fronts.length()+1}"
             fronts.put(obj("tier" to label,"members" to JSONArray(leaders)))
-            remaining.removeAll(leaders.toSet())
         }
         val result=obj("scenario" to key,"context" to plan.getString("context"),"metrics" to JSONArray(metricsUsed),
+            "evaluated" to evaluated,"space" to space.toString(),"standardErrors" to errors,
+            "exhaustive" to (space==evaluated.length().toBigInteger()),"adaptive" to (design!=null),
             "means" to JSONObject(scores),"simulatedFronts" to (if(scores.size>1) fronts else JSONArray()),
             "excluded" to excluded,"evidence" to evidence,"trials" to seeds.length(),"scenarioPin" to record.getString("fingerprint"))
         book.publish(Domain.SCENARIO,Authority.SIMULATION,key,version,"Paired scenario trials",result)
