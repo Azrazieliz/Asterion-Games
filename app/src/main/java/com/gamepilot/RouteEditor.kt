@@ -59,19 +59,46 @@ internal class RouteEditor(private val activity:Activity,private val a:AccountSt
             note("Live action",block)
             val anchor=field("Required screen label",row.optString("screen",event?.optString("title").orEmpty()),block)
             val tap=field("Exact target label",row.optString("action"),block)
+            val controls = linkedMapOf("TAP" to "Tap", "HOLD" to "Hold", "TURN" to "Wait for turn and tap",
+                "DRAG" to "Drag", "TRACK" to "Drag to moving target", "CHORD" to "Multi-touch",
+                "SCROLL_FORWARD" to "Scroll forward", "SCROLL_BACKWARD" to "Scroll backward",
+                "TEXT" to "Fill an empty text field", "BACK" to "Android back")
             val control=Spinner(activity).apply {
-                adapter=ArrayAdapter(activity,android.R.layout.simple_spinner_dropdown_item,listOf("TAP","HOLD","TURN","DRAG","TRACK"))
+                adapter=ArrayAdapter(activity,android.R.layout.simple_spinner_dropdown_item,controls.values.toList())
             }
             block.addView(control)
             val targetLabel=field("Drag destination or turn indicator",container=block)
-            val duration=field("Hold or drag duration in ms",container=block)
+            val duration=field("Duration in ms",container=block)
+            val fingers=field("Other simultaneous control labels, separated by commas",container=block)
+            val value=field("Non-sensitive text only. Stored with this route.",container=block).apply {
+                importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+            }
+            fun selected() = controls.keys.elementAt(control.selectedItemPosition)
+            control.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onNothingSelected(parent: AdapterView<*>?) {}
+                override fun onItemSelected(parent: AdapterView<*>?, view: android.view.View?, position: Int, id: Long) {
+                    val type = selected()
+                    fun visible(on: Boolean) = if (on) android.view.View.VISIBLE else android.view.View.GONE
+                    fingers.visibility = visible(type == "CHORD")
+                    value.visibility = visible(type == "TEXT")
+                    duration.visibility = visible(type in setOf("HOLD","DRAG","TRACK","CHORD"))
+                    targetLabel.visibility = visible(type in setOf("DRAG","TRACK","TURN"))
+                }
+            }
             val outcome=field("Expected result, blank for final proof",row.optString("after"),block)
             val required=field("Other required labels separated by commas",container=block)
             val step={
                 val result=outcome.text.toString().trim().ifBlank { proof.text.toString().trim() }
+                val type = selected()
+                val ms = if (type in setOf("HOLD", "DRAG", "TRACK", "CHORD"))
+                    duration.text.toString().trim().ifBlank { if (type == "HOLD") "650" else "400" }.toLong() else 80L
+                val contacts = if (type == "CHORD") fingers.text.toString().split(",").map {
+                    obj("label" to it.trim(), "durationMs" to ms)
+                } else emptyList()
                 obj("screen" to anchor.text.toString().trim(),"action" to tap.text.toString().trim(),
-                    "icon" to row.opt("icon"),"control" to control.selectedItem.toString(),"target" to targetLabel.text.toString().trim(),
-                    "turnLabel" to targetLabel.text.toString().trim(),"durationMs" to (duration.text.toString().toLongOrNull()?:80L),
+                    "icon" to row.opt("icon"),"control" to type,"target" to targetLabel.text.toString().trim(),
+                    "turnLabel" to targetLabel.text.toString().trim(),"durationMs" to ms,
+                    "contacts" to JSONArray(contacts), "value" to if (type == "TEXT") value.text.toString() else null,
                     "after" to result,"final" to (result==proof.text.toString().trim()),
                     "requires" to JSONArray(required.text.toString().split(",").map { it.trim() }.filter { it.isNotBlank() }))
             }

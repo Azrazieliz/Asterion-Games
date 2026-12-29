@@ -532,6 +532,10 @@ class GameAccessibilityService : AccessibilityService() {
         } finally { node.recycle() }
     }
     private fun dispatch(action: GameAction, done: (Boolean) -> Unit) {
+        val input = LiveInput.from(action)
+        if (input == null) done(false) else dispatch(input, done)
+    }
+    private fun dispatch(action: LiveInput, done: (Boolean) -> Unit) {
         val target=active
         if(target==null || AccountState(this,target).held || !AutomationControl.running(this) || !currentPackageMatches(target) ||
             getSystemService(KeyguardManager::class.java)?.isKeyguardLocked != false ||
@@ -539,24 +543,29 @@ class GameAccessibilityService : AccessibilityService() {
             (target.adaptive && System.currentTimeMillis()-lastFrameTime !in 0..3000)) {
             done(false); return
         }
-        val a = when (action) {
-            is GameAction.Tap -> floatArrayOf(action.x, action.y, action.x, action.y)
-            is GameAction.Swipe -> floatArrayOf(action.x1, action.y1, action.x2, action.y2)
-            else -> { done(false); return }
+        val dispatchGeneration = generation
+        if (action is LiveInput.Accessible) {
+            val accepted = try { performInput(target, action) } catch (_: RuntimeException) { false }
+            if (dispatchGeneration == generation) {
+                if (accepted) lastGestureAt = System.currentTimeMillis()
+                done(accepted)
+            }
+            return
         }
-        val duration = when (action) {
-            is GameAction.Tap -> action.duration
-            is GameAction.Swipe -> action.duration
-            else -> 80L
+        val gesture = action as LiveInput.Gesture
+        if (!gesture.fits(GestureDescription.getMaxStrokeCount(), GestureDescription.getMaxGestureDuration())) {
+            done(false); return
         }
         val metrics = resources.displayMetrics
-        val path = Path().apply {
-            moveTo(a[0].coerceIn(0f, 1f) * metrics.widthPixels, a[1].coerceIn(0f, 1f) * metrics.heightPixels)
-            lineTo(a[2].coerceIn(0f, 1f) * metrics.widthPixels, a[3].coerceIn(0f, 1f) * metrics.heightPixels)
+        val builder = GestureDescription.Builder()
+        for (finger in gesture.contacts) {
+            val path = Path().apply {
+                moveTo(finger.from.x * metrics.widthPixels, finger.from.y * metrics.heightPixels)
+                lineTo(finger.to.x * metrics.widthPixels, finger.to.y * metrics.heightPixels)
+            }
+            builder.addStroke(GestureDescription.StrokeDescription(path, finger.delay, finger.duration))
         }
-        val stroke = GestureDescription.StrokeDescription(path, 0, duration.coerceIn(1, 10_000))
-        val dispatchGeneration=generation
-        val accepted = dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(),
+        val accepted = try { dispatchGesture(builder.build(),
             object : GestureResultCallback() {
                 override fun onCompleted(gestureDescription: GestureDescription?) {
                     if(dispatchGeneration!=generation) return
@@ -564,7 +573,7 @@ class GameAccessibilityService : AccessibilityService() {
                     done(true)
                 }
                 override fun onCancelled(gestureDescription: GestureDescription?) { if(dispatchGeneration==generation) done(false) }
-            }, main)
+            }, main) } catch (_: RuntimeException) { false }
         if (!accepted) done(false)
     }
 }

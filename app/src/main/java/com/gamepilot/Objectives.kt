@@ -109,7 +109,19 @@ internal class AccountState(val context:Context,val game:GameProfile) {
         require(op.getString("id") !in op.words("depends"))
         for(step in op.rows("steps")) {
             val control=step.optString("control","TAP")
-            require(control in setOf("TURN","TAP","HOLD","TRACK","DRAG"))
+            require(control in setOf("TURN","TAP","HOLD","TRACK","DRAG","CHORD","TEXT","BACK","SCROLL_FORWARD","SCROLL_BACKWARD"))
+            if (control == "TEXT") require(LiveInput.safeText(step.getString("value")) && !unsafe(step.getString("value")))
+            if (control == "CHORD") {
+                val contacts = step.rows("contacts")
+                val labels = contacts.map { GameKnowledge.normalize(it.getString("label")) } +
+                    GameKnowledge.normalize(step.getString("action"))
+                require(contacts.isNotEmpty() && labels.none { it.isBlank() || unsafe(it) } && labels.distinct().size == labels.size)
+                require(labels.size <= android.accessibilityservice.GestureDescription.getMaxStrokeCount())
+                for (finger in contacts) {
+                    require(finger.optLong("delayMs", 0) in 0 until step.optLong("durationMs", 80))
+                    require(finger.optLong("durationMs", 80) in 1..10000)
+                }
+            }
             if(control in setOf("DRAG","TRACK")) require(!unsafe(step.getString("target")) && step.getString("target").isNotBlank())
             if(control=="TURN") {
                 require(step.getString("turnLabel").isNotBlank())
@@ -204,7 +216,7 @@ internal class SemanticSession(private val account:AccountState) {
         account.save("experience.$now.$id",record)
         account.save("path.$id",record)
     }
-    fun next(frame:LiveFrame,op:JSONObject):GameAction? {
+    fun next(frame:LiveFrame,op:JSONObject):LiveInput? {
         val now=frame.time
         val old=previous
         previous=frame
@@ -321,10 +333,9 @@ internal class SemanticSession(private val account:AccountState) {
                 if(previousHit.first!=old.time || !android.graphics.Rect.intersects(hit,previousHit.second) ||
                     frame.texts.any { android.graphics.Rect.intersects(it.bounds,hit) } ||
                     Movement.latest?.moving(hit,frame)==true) return@run null
-                GameAction.Tap(hit.exactCenterX()/frame.width,hit.exactCenterY()/frame.height)
+                LiveInput.from(GameAction.Tap(hit.exactCenterX()/frame.width,hit.exactCenterY()/frame.height))
             } ?:continue
-            val x=when(action) { is GameAction.Tap -> action.x; is GameAction.Swipe -> action.x1; else -> continue }
-            val y=when(action) { is GameAction.Tap -> action.y; is GameAction.Swipe -> action.y1; else -> continue }
+            val (x, y) = action.start
             witnesses[key]=obj("id" to digest("$session:$key:$now"),"source" to session,
                 "before" to JSONArray().put(Mastery.visible(candidate.getString("screen"))),
                 "action" to obj("select" to label))

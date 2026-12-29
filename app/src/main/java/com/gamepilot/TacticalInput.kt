@@ -35,7 +35,7 @@ internal object TacticalInput {
         return label in setOf("double rewards","watch ad to double") &&
             AttackOnTimePolicy.afk(minutes,words.any { it.contains("already doubled") })==AttackOnTimePolicy.Decision.WATCH_DOUBLE_AD
     }
-    fun resolve(frame:LiveFrame,old:LiveFrame,step:JSONObject,game:Int):GameAction? {
+    fun resolve(frame:LiveFrame,old:LiveFrame,step:JSONObject,game:Int):LiveInput? {
         val label=GameKnowledge.normalize(step.getString("action"))
         val flow=step.optString("control","TAP")
         fun locate(f:LiveFrame,text:String):Rect?=f.texts.filter { GameKnowledge.normalize(it.label)==text &&
@@ -48,12 +48,43 @@ internal object TacticalInput {
         if(abs(dx)>current.width()/3 || abs(dy)>current.height()/3 || Movement.latest?.moving(current,frame)==true) return null
         val x=current.exactCenterX()/frame.width
         val y=current.exactCenterY()/frame.height
-        if(x !in 0f..1f || y !in 0f..1f) return null
+        if (x < 0f || x >= 1f || y < 0f || y >= 1f || !x.isFinite() || !y.isFinite()) return null
+        val origin = LiveInput.Point(x,y)
         val duration=step.optLong("durationMs",80L)
         if(protectedScene(game,frame) && flow!="TAP") return null
+        if (duration !in 1..10000) return null
+        fun touch(ms: Long) = LiveInput.Gesture(listOf(LiveInput.Contact(origin, origin, ms)))
         return when(flow) {
-            "TAP" -> GameAction.Tap(x,y)
-            "HOLD" -> GameAction.Tap(x,y,duration)
+            "TAP" -> touch(80)
+            "HOLD" -> touch(duration)
+            "BACK", "SCROLL_FORWARD", "SCROLL_BACKWARD", "TEXT" -> {
+                val value = if (flow == "TEXT") step.optString("value") else ""
+                if (flow == "TEXT" && (!LiveInput.safeText(value) || AccountState.unsafe(value))) return null
+                LiveInput.Accessible(origin, LiveInput.Operation.valueOf(flow), label, value)
+            }
+            "CHORD" -> {
+                val contacts = mutableListOf(LiveInput.Contact(origin, origin, duration))
+                val occupied = mutableListOf(current)
+                for (finger in step.rows("contacts")) {
+                    val other = GameKnowledge.normalize(finger.getString("label"))
+                    if (AccountState.unsafe(other)) return null
+                    val here = locate(frame, other) ?: return null
+                    val prior = locate(old, other) ?: return null
+                    if (!prior.contains(here.centerX(), here.centerY()) ||
+                        occupied.any { Rect.intersects(it, here) } || Movement.latest?.moving(here, frame) == true) return null
+                    val xx = here.exactCenterX() / frame.width
+                    val yy = here.exactCenterY() / frame.height
+                    if (xx < 0 || xx >= 1 || yy < 0 || yy >= 1) return null
+                    val point = LiveInput.Point(xx, yy)
+                    val delay = finger.optLong("delayMs", 0)
+                    val hold = finger.optLong("durationMs", duration)
+                    if (delay !in 0 until duration || hold !in 1..10000) return null
+                    contacts.add(LiveInput.Contact(point, point, hold, delay))
+                    occupied.add(here)
+                }
+                if (contacts.size < 2) return null
+                LiveInput.Gesture(contacts)
+            }
             "TURN" -> {
                 val turn=GameKnowledge.normalize(step.getString("turnLabel"))
                 if(turn !in frame.textValues() || turn !in old.textValues()) return null
@@ -62,7 +93,7 @@ internal object TacticalInput {
                     val n=balance[GameKnowledge.normalize(resource.getString("label"))]?:return null
                     n<resource.getLong("minimum")
                 }) return null
-                GameAction.Tap(x,y)
+                touch(80)
             }
             "DRAG","TRACK" -> {
                 val target=GameKnowledge.normalize(step.getString("target"))
@@ -77,7 +108,9 @@ internal object TacticalInput {
                 val py=to.exactCenterY()+(to.centerY()-prior.centerY())*horizon
                 if(!to.contains(px.roundToInt(),py.roundToInt()) || px !in 0f..frame.width.toFloat() ||
                     py !in 0f..frame.height.toFloat()) return null
-                GameAction.Swipe(x,y,px/frame.width,py/frame.height,duration)
+                if (px >= frame.width || py >= frame.height) return null
+                LiveInput.Gesture(listOf(LiveInput.Contact(origin,
+                    LiveInput.Point(px/frame.width, py/frame.height),duration)))
             }
             else -> null
         }

@@ -24,6 +24,7 @@ object UiTreePerception {
                     if (node.packageName?.toString() != expectedPackage || node.isPassword) continue
                     val title = node.text?.toString()?.takeIf { it.isNotBlank() }
                         ?: node.contentDescription?.toString()?.takeIf { it.isNotBlank() }
+                        ?: node.hintText?.toString()?.takeIf { it.isNotBlank() }
                     if (!node.isPassword && node.isVisibleToUser && title != null && title.length <= 150) {
                         val box = Rect()
                         node.getBoundsInScreen(box)

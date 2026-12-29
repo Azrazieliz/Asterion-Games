@@ -19,6 +19,8 @@ Work only on `work/games-native-implementation-20261213`. Fetch this ref before 
 
 - Codex imports stage a revision-bound review and one native author transaction with activity pin recovery. Added export of portable page records, filtered alias search, versioned edition cache and paged details. The JVM suite passed 63 tests. Four warm metadata scans over 30,000 synthetic records took 155 ms on this cloud host. Native transaction durability, cold indexing and device responsiveness still require validation.
 
+- Guided semantic routes now resolve multi-touch, scroll, Android back and non-sensitive text input alongside existing gestures. Text entry requires a uniquely matched empty, enabled, non-password field in the current package. Gesture and accessibility acceptance still require fresh postconditions for credit. JVM checks passed 66 tests including timing, contact count, invalid coordinates and text bounds. Android interaction remains unverified.
+
 ## Open work and continuation
 
 1. Finish the pinned ARM64 Control/WP09 build, check JNI exports, consolidate unit tests and APK signing verification. Compare fingerprints before any future upgrade.
