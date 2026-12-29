@@ -45,7 +45,7 @@ object ShoujoKaisenResources {
     /**
      * Named resource reserves are not generic spending currencies. The sole presently
      * defined gold exception is at most two 50-gold dispatch refreshes with guaranteed
-     * direct gold return > 50. Do not convert stars/chests to invented gold values.
+     * direct gold return meeting the provisional margin. Do not convert stars/chests to gold.
      */
     fun authorizeSpend(spend: Spend): Decision {
         if (spend.amount == null || spend.amount < 0L ||
@@ -56,7 +56,7 @@ object ShoujoKaisenResources {
         if (spend.currency == Currency.GOLD) return when {
             spend.reason != Reason.PROFITABLE_PAID_DISPATCH_REFRESH -> Decision.DENY
             spend.amount != PAID_REFRESH_GOLD -> Decision.DENY
-            spend.alreadyPaidRefreshes >= OPTIONAL_PAID_REFRESHES -> Decision.DENY
+            spend.alreadyPaidRefreshes !in 0 until OPTIONAL_PAID_REFRESHES -> Decision.DENY
             spend.guaranteedGoldReturn == null -> Decision.NEED_EVIDENCE
             spend.guaranteedGoldReturn >= PAID_REFRESH_MIN_VERIFIED_GOLD_RETURN -> Decision.ALLOW
             else -> Decision.DENY

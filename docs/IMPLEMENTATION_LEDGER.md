@@ -14,6 +14,9 @@ Work only on `work/games-native-implementation-20261213`. Fetch this ref before 
 - Player identity now rejects conflicting IDs before learning or input, separates evidence by package and edition, and requires two fresh observations to release a hold. Accessibility traversal excludes foreign packages and password subtrees.
 - Targeted JVM run with Kotlin 2.1.10 and JUnit 4.13.2 passed all 13 calendar and identity tests, including 127 weekday masks, DST gaps/overlaps, travel, delayed delivery and conflicting IDs. Android alarm delivery, UI, account changes and gameplay remain unverified.
 
+- Farm routes now accept attempt, stamina and capacity limits. Journaled attempts consume budget before terminal dispatch. Repeated post-action inventory and exact stamina evidence, including zero drops, update empirical route efficiency. Projected plans search alternative yields with co-products and remaining allowances. Incomplete evidence suspends credit. Variable energy costs, regeneration during a run and unobserved balances require reconciliation.
+- Verified 58 JVM tests using the Kotlin compiler and JUnit, including 150 generated economic searches compared with an exhaustive oracle. Two outdated tests expected marginal or sub-threshold paid refreshes. They now enforce the frozen 51-gold rejection, the existing provisional 250-gold guard and the two-refresh limit. Negative prior-spend counts are denied.
+
 ## Open work and continuation
 
 1. Finish the pinned ARM64 Control/WP09 build, check JNI exports, consolidate unit tests and APK signing verification. Compare fingerprints before any future upgrade.

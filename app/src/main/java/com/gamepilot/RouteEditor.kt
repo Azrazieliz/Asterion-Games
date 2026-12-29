@@ -37,6 +37,9 @@ internal class RouteEditor(private val activity:Activity,private val a:AccountSt
         val stamina=field("Stamina per run",container=farm)
         val reserve=field("Keep in reserve",container=farm)
         val yieldPerRun=field("Projected yield per run",container=farm)
+        val maxRuns = field("Attempt limit per cycle (optional)", container=farm)
+        val maxCost = field("Stamina budget per cycle (optional)", container=farm)
+        val capacity = field("Inventory capacity (optional)", container=farm)
         if(event==null) {
             layout.addView(farm)
             farm.visibility=android.view.View.GONE
@@ -94,6 +97,12 @@ internal class RouteEditor(private val activity:Activity,private val a:AccountSt
                     .put("stage",stage.text.toString().trim()).put("item",item.text.toString().trim())
                     .put("target",target.text.toString().toLong()).put("reserve",reserve.text.toString().toLong())
                     .put("stamina",stamina.text.toString().toInt()).put("yield",yieldPerRun.text.toString().toLong())
+                if (op.getString("mode") == "FARM") {
+                    for ((key, input) in listOf("attemptLimit" to maxRuns, "staminaBudget" to maxCost, "inventoryLimit" to capacity)) {
+                        val value = input.text.toString().trim()
+                        if (value.isNotEmpty()) op.put(key, value.toLong())
+                    }
+                }
                 a.authorize(op)
                 Opportunity.restore(activity)
                 dialog.dismiss()

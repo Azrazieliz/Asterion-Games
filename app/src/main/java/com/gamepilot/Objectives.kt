@@ -59,6 +59,8 @@ internal class AccountState(val context:Context,val game:GameProfile) {
                 event.optString("edition")!=edition.key || now !in event.getLong("start") until event.getLong("end")) return false
         }
         if(mode==PlayMode.FARM) {
+            val ledger = runCatching { FarmLedger(this, op, now) }.getOrNull() ?: return false
+            if (ledger.policy.exhausted(ledger.usage) != null && !store.contains("awaiting." + op.getString("id"))) return false
             val state=read("account").optJSONObject("data")?:return false
             val item=op.getString("item")
             val owned=state.optJSONObject("inventory")?.optLong(item,-1)?:-1L
@@ -96,6 +98,13 @@ internal class AccountState(val context:Context,val game:GameProfile) {
         }
         if(mode==PlayMode.FARM) require(op.getLong("target")>0 && op.getString("item").isNotBlank() &&
             op.getInt("stamina")>0 && op.getLong("yield")>0 && op.getDouble("yield")==op.getLong("yield").toDouble() && op.getString("stage").isNotBlank())
+        if (mode == PlayMode.FARM) {
+            require(op.getString("cycle") in setOf("daily", "weekly", "once"))
+            val policy = FarmLedger(this, op, System.currentTimeMillis()).policy
+            require(policy.capacity == null || policy.capacity >= op.getLong("target"))
+            require(op.opt("target") is Int || op.opt("target") is Long)
+            require(op.opt("yield") is Int || op.opt("yield") is Long)
+        }
         op.words("covers")
         require(op.getString("id") !in op.words("depends"))
         for(step in op.rows("steps")) {
@@ -127,7 +136,7 @@ internal class SemanticSession(private val account:AccountState) {
     private var previous:LiveFrame?=null
     private val lastIcons=mutableMapOf<String,Pair<Long,android.graphics.Rect>>()
     private var proofAt=0L
-    private var preBalance:Long?=null
+    private var preBalance: FarmPolicy.Observation? = null
     private var sentAt=0L
     private var pending:JSONObject?=null
     private var prior:JSONObject?=null
@@ -136,9 +145,14 @@ internal class SemanticSession(private val account:AccountState) {
     val canYield get()=pending==null && trail.isEmpty() && !awaitingResult
 
     private fun checkpoint(op:JSONObject,step:JSONObject) {
-        account.save(continuityKey,obj("session" to session,"operation" to op.getString("id"),
+        val edit = account.store.edit()
+        if (step.optBoolean("final") && op.getString("mode") == "FARM") {
+            FarmLedger(account, op, sentAt).charge(edit)
+        }
+        val record = obj("session" to session,"operation" to op.getString("id"),
             "pin" to digest(op.toString()),"at" to sentAt,"step" to step,
-            "balance" to preBalance,"route" to JSONArray(trail)))
+            "balance" to preBalance?.stock, "energy" to preBalance?.energy, "route" to JSONArray(trail))
+        check(edit.putString(continuityKey, record.toString()).commit())
     }
     private fun clearCheckpoint() {
         check(account.store.edit().remove(continuityKey).commit())
@@ -154,7 +168,8 @@ internal class SemanticSession(private val account:AccountState) {
         if(now-sentAt !in 0..saved.getJSONObject("step").optLong("timeoutMs",15000L)) return
         pending=saved.getJSONObject("step")
         trail.addAll(saved.rows("route"))
-        if(saved.has("balance")) preBalance=saved.getLong("balance")
+        if (saved.has("balance") && saved.has("energy"))
+            preBalance = FarmPolicy.Observation(saved.getLong("balance"), saved.getLong("energy"))
     }
     private fun overlapping(op:JSONObject,receipt:JSONObject,now:Long) {
         val proof=GameKnowledge.normalize(op.getString("proof"))
@@ -234,22 +249,36 @@ internal class SemanticSession(private val account:AccountState) {
                     "operation" to op.getString("id"),"session" to session)
                 if(op.getString("mode")=="FARM") {
                     val item=op.getString("item")
-                    val label=GameKnowledge.normalize(item)
-                    val actual=LiveUnderstanding.quantities(frame)[label]?:return null
-                    val start=preBalance?:return null
-                    if(actual<=start || old==null || LiveUnderstanding.quantities(old)[label]!=actual) return null
-                    receipt.put("item",item).put("before",start).put("after",actual)
-                    val data=account.read("account").getJSONObject("data")
-                    data.getJSONObject("inventory").put(item,actual)
-                    account.updateInventory(data,"Repeated live balance")
-                    account.save("harvest.$now",receipt)
-                    preBalance=null
+                    val ledger = FarmLedger(account, op, now)
+                    val start = preBalance ?: return null
+                    if (old == null || now - old.time !in 1..3500 ||
+                        account.proofKey(op, now) != account.proofKey(op, sentAt)) return null
+                    val observed = FarmCounters.read(labels, item) ?: return null
+                    val delta = ledger.policy.verifiedYield(start, FarmCounters.read(old.textValues(), item), observed)
+                        ?: return null
+                    receipt.put("item", item).put("before", start.stock).put("after", observed.stock)
+                        .put("energyBefore", start.energy).put("energyAfter", observed.energy)
+                    val data = account.read("account").getJSONObject("data")
+                    data.getJSONObject("inventory").put(item, observed.stock)
+                    val record = obj("at" to now, "origin" to "Repeated live balance", "data" to data)
+                    val edit = account.store.edit()
+                    ledger.record(edit, delta)
+                    check(edit.putString("account", record.toString())
+                        .putString("history.$now", record.toString())
+                        .putString("harvest.$now", receipt.toString())
+                        .putString(account.proofKey(op, now), receipt.toString())
+                        .remove(continuityKey).commit())
+                    preBalance = null
+                    awaitingResult = false
+                } else {
+                    check(account.store.edit().putString(account.proofKey(op, now), receipt.toString())
+                        .remove(continuityKey).commit())
+                    awaitingResult = false
                 }
-                account.save(account.proofKey(op,now),receipt)
-                overlapping(op,receipt,now)
-                clearCheckpoint()
+                if (account.resolved(op, now)) overlapping(op,receipt,now)
                 trail.forEach { record(op,it,true,now) }
-                Events.record(account.context,"${game.title} verified "+op.getString("id"))
+                val status = if (account.resolved(op, now)) "verified" else "harvest recorded, target pending"
+                Events.record(account.context, "${game.title} · $status · " + op.getString("id"))
                 trail.clear()
             } else if(now-proofAt>10000) proofAt=now
             return null
@@ -264,12 +293,11 @@ internal class SemanticSession(private val account:AccountState) {
         if(op.getString("mode")=="FARM") {
             if(!visible(op.getString("stage"))) return null
             val item=op.getString("item")
-            val amount=LiveUnderstanding.quantities(frame)[GameKnowledge.normalize(item)]?:return null
-            if(amount>=op.getLong("target") || amount!=LiveUnderstanding.quantities(old)[GameKnowledge.normalize(item)]) return null
-            preBalance=amount
-            val stamina=labels.mapNotNull { Regex("^(?:ap|stamina|スタミナ)[:： ]+([0-9]+)(?:/[0-9]+)?$")
-                .matchEntire(it)?.groupValues?.get(1)?.toIntOrNull() }.singleOrNull()?:return null
-            if(stamina.toLong()-op.getInt("stamina")<op.optInt("reserve",0).coerceAtLeast(0)) return null
+            val ledger = FarmLedger(account, op, now)
+            val observation = FarmCounters.read(labels, item)
+            if (ledger.policy.check(ledger.usage, FarmCounters.read(old.textValues(), item),
+                    observation, op.getLong("target"), op.getLong("yield")) != null) return null
+            preBalance = observation
         }
         if(visible(op.getString("proof"))) return null
         op.optJSONObject("trial")?.let { trial ->

@@ -255,13 +255,26 @@ class GamesWorkspace:Activity() {
             RouteEditor(this,a,::show).open(demonstration=example)
         }
         button("Create daily or farm objective") { RouteEditor(this,a,::show).open() }
-        button("Authorize a farming stage") {
-            route(a,obj("id" to "","mode" to "FARM","cycle" to "daily","item" to "","target" to 0,
-                "stage" to "","category" to "","stamina" to 0,"yield" to 0,"reserve" to 0,"proof" to "",
-                "steps" to JSONArray().put(obj("screen" to "","action" to "","after" to "","final" to true))))
-        }
         button("Calculate minimum stamina plan") {
-            dialog("Current usable stamina") { input -> work({ Economy.plan(a,input.toLong()) }) { text(it.toString(2)) } }
+            dialog("Current stamina before reserves") { input ->
+                work({ Economy.plan(a, input.toLong()) }) { result ->
+                    if (result.has("status")) {
+                        text(result.getString("status") + " · ${result.getLong("budget")} usable stamina")
+                    } else {
+                        val steps = result.words("actions")
+                        text("Projected route · ${steps.size} runs", true)
+                        text("${result.getLong("minimumStamina")} stamina · ${result.getLong("remaining")} left")
+                        val groups = mutableListOf<Pair<String, Int>>()
+                        for (step in steps) {
+                            if (groups.lastOrNull()?.first == step) {
+                                groups[groups.lastIndex] = step to (groups.last().second + 1)
+                            } else groups.add(step to 1)
+                        }
+                        text(groups.joinToString("\n") { (stage, times) -> "$stage × $times" })
+                        text(result.getString("assumption") + ". Live actions recheck inventory and stamina.")
+                    }
+                }
+            }
         }
         a.entries("awaiting.").forEach { receipt ->
             val id=receipt.getString("operation")
@@ -283,6 +296,21 @@ class GamesWorkspace:Activity() {
             toggle(id,!a.store.getBoolean("stop.$id",false)) {
                 a.store.edit().putBoolean("stop.$id",!it).commit()
                 Opportunity.restore(this)
+            }
+            if (op.optString("mode") == "FARM") {
+                val ledger = runCatching { FarmLedger(a, op, System.currentTimeMillis()) }.getOrNull()
+                if (ledger == null) text("Invalid farm limits. Review this route before running it.")
+                else {
+                    val used = ledger.usage
+                    val sample = ledger.sample
+                    val policy = ledger.policy
+                    text("${op.getString("stage")} · ${op.getString("item")} · target ${op.getLong("target")}\n" +
+                        "${used.attempts} attempts · ${used.committed} stamina committed · ${policy.reserve} reserved")
+                    policy.exhausted(used)?.let { text(it.reason) }
+                    if (sample.runs > 0) text("Drops on ${sample.drops} of ${sample.runs} verified runs · " +
+                        "%.2f per run".format(sample.mean) +
+                        (sample.standardError?.let { " · standard error %.2f".format(it) } ?: ""))
+                }
             }
             button("Inspect or revise $id") { route(a,op) }
             button("Plan and inspect alternatives · $id") { work({ StrategicPlanner.advance(a,op) }) { text(it.toString(2)) } }
