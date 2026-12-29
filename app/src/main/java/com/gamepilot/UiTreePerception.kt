@@ -10,7 +10,7 @@ import java.util.ArrayDeque
  * but most games use a GPU surface with no accessible internal controls.
  */
 object UiTreePerception {
-    fun snapshot(root: AccessibilityNodeInfo?, metrics: DisplayMetrics): LiveFrame? {
+    fun snapshot(root: AccessibilityNodeInfo?, metrics: DisplayMetrics, expectedPackage: String): LiveFrame? {
         if (root == null) return null
         val nodes = ArrayDeque<AccessibilityNodeInfo>()
         nodes.add(root)
@@ -21,6 +21,7 @@ object UiTreePerception {
                 val node = nodes.removeFirst()
                 seen++
                 try {
+                    if (node.packageName?.toString() != expectedPackage || node.isPassword) continue
                     val title = node.text?.toString()?.takeIf { it.isNotBlank() }
                         ?: node.contentDescription?.toString()?.takeIf { it.isNotBlank() }
                     if (!node.isPassword && node.isVisibleToUser && title != null && title.length <= 150) {
@@ -28,7 +29,7 @@ object UiTreePerception {
                         node.getBoundsInScreen(box)
                         if (!box.isEmpty) labels.add(SeenText(title, box))
                     }
-                    for (i in 0 until node.childCount) {
+                    for (i in 0 until minOf(node.childCount, 350 - seen - nodes.size)) {
                         val child = node.getChild(i)
                         if (child != null) nodes.addLast(child)
                     }

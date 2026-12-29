@@ -48,6 +48,7 @@ class GameAccessibilityService : AccessibilityService() {
     @Volatile private var lastWindowPackage: String? = null
 
     override fun onServiceConnected() {
+        GameAccounts.foregroundChanged()
         instance = this
         brain = Brain(this)
         Profiles.migrateGame26NoFixedTimeout(this)
@@ -60,7 +61,7 @@ class GameAccessibilityService : AccessibilityService() {
     private var accountLastScanAt = 0L
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val pkg = event?.packageName?.toString()
-        if(!playing && event!=null) demonstrations.observe(event)
+        if(!playing && event!=null && pkg==lastWindowPackage) demonstrations.observe(event)
         if (event != null && pkg != null &&
             (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
              event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) &&
@@ -73,11 +74,11 @@ class GameAccessibilityService : AccessibilityService() {
                 val candidates = Profiles.all(this).filter { it.packageName == pkg }
                 if (candidates.size == 1) {
                     val live = VisionBus.latest
-                    val frame = if (live != null && now - live.time <= 2500L) live
-                        else UiTreePerception.snapshot(rootInActiveWindow, resources.displayMetrics)
+                    val frame = if (live != null && now - live.time in 0..2500L) live
+                        else UiTreePerception.snapshot(rootInActiveWindow, resources.displayMetrics, pkg)
                     if (frame != null && frame.time>=foregroundSince && pkg==lastWindowPackage) {
                         GameAccounts.observe(this,candidates.single(),frame)
-                        if(!playing) {
+                        if(!playing && !AccountState(this,candidates.single()).held) {
                             demonstrations.after(candidates.single(),frame)
                             bulletins.observe(AccountState(this,candidates.single()),frame)
                         }
@@ -87,6 +88,7 @@ class GameAccessibilityService : AccessibilityService() {
         }
         if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             if (pkg!=lastWindowPackage) {
+                GameAccounts.foregroundChanged()
                 foregroundSince=System.currentTimeMillis()
                 VisionBus.reset()
                 lastWindowPackage=pkg
@@ -269,7 +271,7 @@ class GameAccessibilityService : AccessibilityService() {
             val hasObjectives = activeGoals(this,game).isNotEmpty() || operationStarted
             val context=AccountState(this,game)
             val now=System.currentTimeMillis()
-            val completed=hasObjectives && brain.complete(game) && context.pending(now).isEmpty() &&
+            val completed=!context.held && hasObjectives && brain.complete(game) && context.pending(now).isEmpty() &&
                 obligations.all { (key,op) -> context.store.contains(key) && context.resolved(op,now) }
             ScheduledJobs.finished(this, game, completed)
             SessionStatus.set(this,game.id,game.title,
@@ -282,7 +284,7 @@ class GameAccessibilityService : AccessibilityService() {
                 val now = GoalLedger(this).read(game.id,goal).verifiedRuns
                 now >= goal.targetRuns && start < goal.targetRuns
             }
-            if (sessionTargetGoals > 0 && sessionObjectiveSignature.isNotBlank()) {
+            if (!context.held && sessionTargetGoals > 0 && sessionObjectiveSignature.isNotBlank()) {
                 val result = StrategyExperiment.Run(
                     game.id, sessionAccount, if (game.adaptive) "adaptive" else "scripted",
                     sessionObjectiveSignature, sessionStartedAt,
@@ -343,7 +345,7 @@ class GameAccessibilityService : AccessibilityService() {
         val visual = if (live != null && live.time>=maxOf(foregroundSince,launchStartedAt) &&
             System.currentTimeMillis() - live.time in 0..2500) live
             else null
-        val frame=LiveUnderstanding.fuse(visual,UiTreePerception.snapshot(rootInActiveWindow,resources.displayMetrics))
+        val frame=LiveUnderstanding.fuse(visual,UiTreePerception.snapshot(rootInActiveWindow,resources.displayMetrics,p.packageName))
         if (frame == null || System.currentTimeMillis() - frame.time > 3_000) {
             if (missingFramesSince == 0L) {
                 missingFramesSince = System.currentTimeMillis()
@@ -356,10 +358,12 @@ class GameAccessibilityService : AccessibilityService() {
             return
         }
         if (!AutomationControl.running(this)) { stopAll(cancelPending = !AutomationControl.enabled(this)); return }
-        GameAccounts.observe(this, p, frame)
         missingFramesSince = 0L
         if (frame.time <= maxOf(lastFrameTime,lastGestureAt)) { main.postDelayed({ adapt(p, id) }, 500); return }
         lastFrameTime = frame.time
+        GameAccounts.observe(this, p, frame)
+        val account = AccountState(this, p)
+        if (account.held || account.maintenance(frame.time)) { finish(id); return }
         val previous = lastAction
         val before = lastBefore
         if (previous != null && before != null) brain.learn(p, previous, before, frame)
@@ -369,7 +373,6 @@ class GameAccessibilityService : AccessibilityService() {
             main.postDelayed({ adapt(p, id) }, 750)
             return
         }
-        val account=AccountState(this,p)
         bulletins.observe(account,frame)
         if(account.maintenance(frame.time) || account.held) { finish(id); return }
         val objective=account.pending(frame.time).firstOrNull()
@@ -484,12 +487,13 @@ class GameAccessibilityService : AccessibilityService() {
         val step = p.actions[index]
         if(step !is GameAction.Wait) {
             val observation=VisionBus.latest?.takeIf { it.time>=foregroundSince && System.currentTimeMillis()-it.time in 0..2000 }
-                ?:UiTreePerception.snapshot(rootInActiveWindow,resources.displayMetrics)
+                ?:UiTreePerception.snapshot(rootInActiveWindow,resources.displayMetrics,p.packageName)
             if(observation!=null && observation.time<=lastGestureAt) {
                 main.postDelayed({ scripted(p,index,id) },300)
                 return
             }
-            if(observation==null || TacticalInput.protectedScene(p.id,observation) || observation.texts.isEmpty() || observation.textValues().any(AccountState::unsafe) ||
+            if (observation != null) GameAccounts.observe(this, p, observation)
+            if(AccountState(this,p).held || observation==null || TacticalInput.protectedScene(p.id,observation) || observation.texts.isEmpty() || observation.textValues().any(AccountState::unsafe) ||
                 ShoujoKaisenResources.needsStructuredResourceDecision(p.id,observation.textValues())) { finish(id); return }
         }
         if (step is GameAction.Wait) {

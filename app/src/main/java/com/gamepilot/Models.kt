@@ -20,8 +20,12 @@ data class GameProfile(
     val id: Int, val title: String, val packageName: String,
     val hour: Int, val minute: Int, val enabled: Boolean,
     val actions: List<GameAction>, val adaptive: Boolean = true,
-    val maxMinutes: Int = 20,
-    val resetHour: Int = 0
+    val maxMinutes: Int = 0,
+    val resetHour: Int = 0,
+    val resetMinute: Int = 0,
+    val serverZone: String = "",
+    val weekStart: Int = 1,
+    val daysMask: Int = ServerCalendar.EVERY_DAY
 )
 
 sealed class GameAction {
@@ -34,8 +38,7 @@ sealed class GameAction {
 object Profiles {
     private const val KEY = "game_profiles"
     fun defaults() = GameRoster.titles.mapIndexed { index, name ->
-        GameProfile(index + 1, name, "", 6, 0, false, emptyList(),
-            maxMinutes = if (index == 25) 0 else 20)
+        GameProfile(index + 1, name, "", 6, 0, false, emptyList())
     }
     fun all(context: Context): List<GameProfile> {
         val raw = context.getSharedPreferences("profiles", 0).getString(KEY, null) ?: return defaults()
@@ -48,9 +51,16 @@ object Profiles {
                     o.getInt("id"), o.getString("title"), o.optString("package"),
                     o.optInt("hour", 6), o.optInt("minute", 0), o.optBoolean("enabled"),
                     (0 until steps.length()).mapNotNull { idx -> parseAction(steps.getJSONObject(idx)) },
-                    o.optBoolean("adaptive", true), o.optInt("maxMinutes", 20).coerceAtLeast(0),
-                    o.optInt("resetHour", 0).coerceIn(0, 23)
-                )
+                    o.optBoolean("adaptive", true), o.optInt("maxMinutes", 0).coerceAtLeast(0),
+                    o.optInt("resetHour", 0).coerceIn(0, 23),
+                    o.optInt("resetMinute", 0), o.optString("serverZone", ""),
+                    o.optInt("weekStart", 1), o.optInt("daysMask", ServerCalendar.EVERY_DAY)
+                ).let { profile ->
+                    // Keep the profile editable, but never schedule using a guessed zone or invalid time.
+                    if (runCatching { profile.calendar }.isSuccess) profile
+                    else profile.copy(enabled = false, serverZone = "", hour = 6, minute = 0,
+                        resetMinute = 0, weekStart = 1, daysMask = ServerCalendar.EVERY_DAY)
+                }
             }
             val known = defaults().map { default -> saved.find { it.id == default.id } ?: default }
             known + saved.filter { it.id > defaults().size }.sortedBy { it.id }
@@ -73,7 +83,8 @@ object Profiles {
             val o = JSONObject().put("id", p.id).put("title", p.title).put("package", p.packageName)
                 .put("hour", p.hour).put("minute", p.minute).put("enabled", p.enabled)
                 .put("adaptive", p.adaptive).put("maxMinutes", p.maxMinutes)
-                .put("resetHour", p.resetHour)
+                .put("resetHour", p.resetHour).put("resetMinute", p.resetMinute)
+                .put("serverZone", p.serverZone).put("weekStart", p.weekStart).put("daysMask", p.daysMask)
             val actions = JSONArray()
             p.actions.forEach { step ->
                 val s = when (step) {

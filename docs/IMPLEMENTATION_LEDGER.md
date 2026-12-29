@@ -1,0 +1,22 @@
+# Asterion Games implementation ledger
+
+Work only on `work/games-native-implementation-20261213`. Fetch this ref before resuming and compare it with the local checkout. Preserve subsequent work. Starting revision `791c38b4`, application `com.gamepilot` 0.5.0-native (12). The latest pushed commit carrying this ledger identifies the checkpoint.
+
+## Authority
+
+- [Canonical purpose](CANONICAL_PURPOSE_AND_ARCHITECTURE_LOCKED.md) and [master decisions](MASTER_DECISIONS_FROZEN_20261030.md), including December 12 amendments A–C at `4e90224`. The CI guard still compares against the October blobs. Leave the guard and documents unchanged. Verify with `git diff --exit-code 4e90224 -- docs/CANONICAL_PURPOSE_AND_ARCHITECTURE_LOCKED.md docs/MASTER_DECISIONS_FROZEN_20261030.md`.
+- [Historical evidence](PROGRESS_VS_MASTER.md), [training decisions](training/), [signing](APK_SIGNING.md) and Game-Central-Database `94cdd3d` product, adapter and analysis contracts. Source opinions are excluded from computation. Preserve account, game and region boundaries.
+- Owner's permanent implementation assignment, sections 1–25. One local Android app, all six implementation lanes, no subagents, no main merge or phone deployment. Exhaustive individual game content is excluded. Device acceptance remains separate.
+
+## Progress and evidence
+
+- Server calendars drive routine alarms and both completion ledgers. Added selectable zone, routine weekdays, weekly boundary and minute-resolution resets, same-game-day missed alarm recovery and next occurrence display. Existing saved session budgets survive. New profiles have no default time limit.
+- Player identity now rejects conflicting IDs before learning or input, separates evidence by package and edition, and requires two fresh observations to release a hold. Accessibility traversal excludes foreign packages and password subtrees.
+- Targeted JVM run with Kotlin 2.1.10 and JUnit 4.13.2 passed all 13 calendar and identity tests, including 127 weekday masks, DST gaps/overlaps, travel, delayed delivery and conflicting IDs. Android alarm delivery, UI, account changes and gameplay remain unverified.
+
+## Open work and continuation
+
+1. Finish the pinned ARM64 Control/WP09 build, check JNI exports, consolidate unit tests and APK signing verification. Compare fingerprints before any future upgrade.
+2. Finish multi-account isolation, queue recovery and safe action reconciliation. Expand perception, action types, novel-objective learning, policy enforcement, farming and event planning.
+3. Extend autonomous sourced research and Codex schema, dynamic mechanics, experimental calibration, independent optimization and native workflows. Verify provenance and account isolation.
+4. Complete UI, transactional backup/recovery, performance and lifecycle work. Exercise all 17 acceptance scenarios and record separate device results. No general intelligence, signing continuity or unattended play qualification is claimed.

@@ -236,12 +236,46 @@ class AdvancedSettingsActivity : Activity() {
                     }.show()
             }
         })
-        val hour = field(layout, "Local hour (0–23)", p.hour.toString())
+        val zones = java.time.ZoneId.getAvailableZoneIds().sorted()
+        val zone = AutoCompleteTextView(this).apply {
+            hint = "Server time zone"
+            setAdapter(ArrayAdapter(this@AdvancedSettingsActivity, android.R.layout.simple_dropdown_item_1line, zones))
+            threshold = 1
+            setText(p.serverZone, false)
+            layout.addView(this)
+        }
+        layout.addView(TextView(this).apply { text = "Leave blank for device time or select a zone such as Asia/Tokyo." })
+        val hour = field(layout, "Routine hour (0–23)", p.hour.toString())
         val minute = field(layout, "Minute (0–59)", p.minute.toString())
         val duration = field(layout, "Maximum session minutes (0 = until objectives complete)", p.maxMinutes.toString())
-        val reset = field(layout, "Daily reset hour in phone local time (0–23)", p.resetHour.toString())
+        val reset = field(layout, "Daily reset hour (0–23)", p.resetHour.toString())
+        val resetMinute = field(layout, "Reset minute (0–59)", p.resetMinute.toString())
+        val weekdays = java.time.DayOfWeek.values().map {
+            it.getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale.getDefault())
+        }
+        layout.addView(TextView(this).apply { text = "Weekly reset day" })
+        val weekly = Spinner(this).apply {
+            adapter = ArrayAdapter(this@AdvancedSettingsActivity, android.R.layout.simple_spinner_dropdown_item, weekdays)
+            setSelection(p.weekStart - 1)
+            layout.addView(this)
+        }
+        val checked = BooleanArray(7) { p.daysMask and (1 shl it) != 0 }
+        layout.addView(Button(this).apply {
+            fun refreshLabel() {
+                text = if (checked.all { it }) "Every day" else weekdays.filterIndexed { i, _ -> checked[i] }
+                    .joinToString(", ").ifEmpty { "Choose routine days" }
+            }
+            refreshLabel()
+            setOnClickListener {
+                val draft = checked.copyOf()
+                AlertDialog.Builder(this@AdvancedSettingsActivity).setTitle("Routine days")
+                    .setMultiChoiceItems(weekdays.toTypedArray(), draft) { _, i, on -> draft[i] = on }
+                    .setPositiveButton("Apply") { _, _ -> draft.copyInto(checked); refreshLabel() }
+                    .setNegativeButton("Cancel", null).show()
+            }
+        })
         val enabled = CheckBox(this).apply {
-            text = "Enable daily scheduled run"
+            text = "Enable scheduled routine"
             isChecked = p.enabled
             layout.addView(this)
         }
@@ -271,6 +305,12 @@ class AdvancedSettingsActivity : Activity() {
                     val m = minute.text.toString().toInt()
                     val cap = duration.text.toString().toInt()
                     val resetAt = reset.text.toString().toInt()
+                    val minuteAt = resetMinute.text.toString().toInt()
+                    val serverZone = zone.text.toString().trim()
+                    require(serverZone.isEmpty() || serverZone in zones) { "Select a valid time zone or leave it blank" }
+                    require(minuteAt in 0..59) { "Reset minute must be between 0 and 59" }
+                    val days = checked.indices.filter { checked[it] }.sumOf { 1 shl it }
+                    require(days != 0) { "Select at least one routine day" }
                     require(h in 0..23 && m in 0..59 && cap >= 0 && resetAt in 0..23) { "Invalid time or duration" }
                     val script = steps.text.toString().lines().filter { it.isNotBlank() }.map(::parseStep)
                     val updated = p.copy(
@@ -278,7 +318,8 @@ class AdvancedSettingsActivity : Activity() {
                         packageName = pkg.text.toString().trim(),
                         hour = h, minute = m, enabled = enabled.isChecked,
                         adaptive = adaptive.isChecked, actions = script, maxMinutes = cap,
-                        resetHour = resetAt
+                        resetHour = resetAt, resetMinute = minuteAt, serverZone = serverZone,
+                        weekStart = weekly.selectedItemPosition + 1, daysMask = days
                     )
                     require(updated.title.isNotBlank()) { "Game name is required" }
                     require(!updated.enabled || updated.packageName.isNotBlank()) { "Choose an installed game before enabling its schedule" }

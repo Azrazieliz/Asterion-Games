@@ -85,7 +85,7 @@ internal class Demonstrations(private val c:Context) {
         if(event.eventType!=AccessibilityEvent.TYPE_VIEW_CLICKED) return
         val p=Profiles.all(c).singleOrNull { it.packageName==event.packageName?.toString() }?:return
         val account=AccountState(c,p)
-        if(account.store.getLong("demonstrate",0)<System.currentTimeMillis() || event.isPassword) return
+        if(account.held || account.store.getLong("demonstrate",0)<System.currentTimeMillis() || event.isPassword) return
         val frame=VisionBus.latest?:return
         if(System.currentTimeMillis()-frame.time !in 0..1800 || frame.textValues().any(AccountState::unsafe)) return
         val candidates=(event.text.map { it.toString() }+listOfNotNull(event.contentDescription?.toString()))

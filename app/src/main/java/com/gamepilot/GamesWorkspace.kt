@@ -100,7 +100,10 @@ class GamesWorkspace:Activity() {
             onItemSelectedListener=object:AdapterView.OnItemSelectedListener {
                 override fun onNothingSelected(parent:AdapterView<*>?) {}
                 override fun onItemSelected(parent:AdapterView<*>?,view:View?,position:Int,rowId:Long) {
-                    if(profile!=choices[position]) { profile=choices[position]; page="Codex"; show() }
+                    if (profile.id != choices[position].id) {
+                        profile = Profiles.all(this@GamesWorkspace).firstOrNull { it.id == choices[position].id } ?: noWorld
+                        page="Codex"; show()
+                    }
                 }
             }
         })
@@ -113,6 +116,12 @@ class GamesWorkspace:Activity() {
         root.addView(ScrollView(this).apply { addView(body) },LinearLayout.LayoutParams(-1,0,1f))
         setContentView(root)
         show()
+    }
+    override fun onResume() {
+        super.onResume()
+        if (!::profile.isInitialized || profile.id < 0) return
+        val updated = Profiles.all(this).singleOrNull { it.id == profile.id } ?: return
+        if (updated != profile) { profile = updated; show() }
     }
     override fun onDestroy() { generation++; worker.shutdownNow(); super.onDestroy() }
     private fun show() {
@@ -172,7 +181,14 @@ class GamesWorkspace:Activity() {
                     } }.show()
             }
         }
-        text("Routine · %02d:%02d · %s".format(profile.hour,profile.minute,if(profile.enabled) "scheduled" else "manual"))
+        text("Routine · %02d:%02d · ${profile.zoneLabel} · %s".format(profile.hour,profile.minute,if(profile.enabled) "scheduled" else "manual"))
+        if (profile.enabled) {
+            val next = profile.calendar.next(java.time.Instant.now()).atZone(profile.calendar.zone)
+            text("Next run · " + next.format(java.time.format.DateTimeFormatter.ofPattern("EEE d MMM, HH:mm z")))
+        }
+        button("Schedule and server resets") {
+            startActivity(Intent(this, AdvancedSettingsActivity::class.java).putExtra("edit_game_id", profile.id))
+        }
         PlayMode.entries.forEach { mode -> toggle(mode.name,a.enabled(mode)) {
             a.store.edit().putBoolean(mode.name,it).commit()
             Opportunity.restore(this)

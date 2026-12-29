@@ -6,10 +6,31 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.os.Build
-import java.util.Calendar
+import java.time.Instant
 
 object Scheduler {
-    fun schedule(context: Context, p: GameProfile) {
+    private fun alarms(context: Context) = context.getSharedPreferences("routine_alarms", 0)
+
+    private fun identity(p: GameProfile) = listOf(p.packageName, p.hour, p.minute, p.serverZone,
+        p.daysMask, p.resetHour, p.resetMinute, p.weekStart).joinToString("|")
+
+    /** Also used on boot, clock changes and process restart. The stored occurrence
+     * is advanced only after a due routine has entered the durable job queue. */
+    @Synchronized fun schedule(context: Context, p: GameProfile) {
+        val prefs = alarms(context)
+        val now = System.currentTimeMillis()
+        val key = identity(p)
+        val previous = prefs.getLong("due.${p.id}", 0L)
+        val enabled = AutomationControl.enabled(context) && p.enabled && p.packageName.isNotBlank()
+        val due = enabled && prefs.getString("scope.${p.id}", null) == key && p.calendar.due(previous, now)
+        if (due) {
+            ScheduledJobs.enqueue(context, p, eventOnly = false)
+            when {
+                !AutomationControl.running(context) -> Events.record(context, "${p.title}: routine retained while paused")
+                GameAccessibilityService.instance == null -> Events.record(context, "${p.title}: waiting for accessibility")
+                else -> GameAccessibilityService.instance?.enqueue(p)
+            }
+        }
         val manager = context.getSystemService(AlarmManager::class.java)
         val pending = PendingIntent.getBroadcast(
             context, p.id,
@@ -17,14 +38,12 @@ object Scheduler {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         manager.cancel(pending)
-        if (!AutomationControl.enabled(context) || !p.enabled || p.packageName.isBlank()) return
-        val whenMillis = Calendar.getInstance().apply {
-            set(Calendar.HOUR_OF_DAY, p.hour)
-            set(Calendar.MINUTE, p.minute)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
-            if (timeInMillis <= System.currentTimeMillis()) add(Calendar.DAY_OF_YEAR, 1)
-        }.timeInMillis
+        if (!enabled) {
+            prefs.edit().remove("due.${p.id}").remove("scope.${p.id}").commit()
+            return
+        }
+        val whenMillis = p.calendar.next(Instant.ofEpochMilli(now)).toEpochMilli()
+        check(prefs.edit().putLong("due.${p.id}", whenMillis).putString("scope.${p.id}", key).commit())
         try {
             if (Build.VERSION.SDK_INT >= 31 && !manager.canScheduleExactAlarms()) {
                 manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, whenMillis, pending)
@@ -37,6 +56,7 @@ object Scheduler {
     }
     fun all(context: Context) { Profiles.all(context).forEach { schedule(context, it) }; Opportunity.restore(context) }
     fun cancelAll(context: Context) {
+        alarms(context).edit().clear().commit()
         val manager = context.getSystemService(AlarmManager::class.java)
         Profiles.all(context).forEach { game ->
             val pending = PendingIntent.getBroadcast(
@@ -54,16 +74,6 @@ class ScheduleReceiver : BroadcastReceiver() {
         val p = Profiles.all(context).find { it.id == intent.getIntExtra("profileId", -1) } ?: return
         if (!AutomationControl.enabled(context)) return
         Scheduler.schedule(context, p)
-        if (!p.enabled || p.packageName.isBlank()) return
-        ScheduledJobs.enqueue(context, p,eventOnly=false)
-        if (!AutomationControl.running(context)) {
-            Events.record(context, "${p.title}: scheduled while paused; retained without gameplay input")
-            return
-        }
-        val service = GameAccessibilityService.instance
-        if (service == null) {
-            Events.record(context, "${p.title}: scheduled job queued; accessibility controller not active")
-        } else service.enqueue(p)
     }
 }
 

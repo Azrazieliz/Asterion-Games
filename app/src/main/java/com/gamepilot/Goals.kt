@@ -3,10 +3,8 @@ package com.gamepilot
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.Calendar
+import java.time.Instant
 import java.util.TimeZone
-import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
 
 enum class GoalType { REWARDS, DAILIES, FARMING }
@@ -78,21 +76,17 @@ data class GoalProgress(
 object DailyReset {
     fun key(nowMillis: Long, resetHour: Int, timeZone: TimeZone = TimeZone.getDefault()): String {
         require(resetHour in 0..23)
-        val calendar = Calendar.getInstance(timeZone).apply {
-            timeInMillis = nowMillis
-            add(Calendar.HOUR_OF_DAY, -resetHour)
-        }
-        return SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
-            this.timeZone = timeZone
-        }.format(calendar.time)
+        val clock = ServerCalendar(timeZone.toZoneId(), java.time.LocalTime.of(resetHour, 0),
+            java.time.DayOfWeek.MONDAY, java.time.LocalTime.MIDNIGHT, java.time.DayOfWeek.values().toSet())
+        return clock.day(Instant.ofEpochMilli(nowMillis)).toString()
     }
 }
 
 class GoalLedger(private val context: Context) {
     private val prefs = context.getSharedPreferences("goal_ledger_v1", 0)
     private fun dateKey(gameId: Int): String {
-        val resetHour = Profiles.all(context).firstOrNull { it.id == gameId }?.resetHour ?: 0
-        return DailyReset.key(System.currentTimeMillis(), resetHour)
+        val game = requireNotNull(Profiles.all(context).firstOrNull { it.id == gameId })
+        return game.calendar.day(Instant.now()).toString()
     }
     private fun key(gameId: Int, goal: GameGoal): String = "$gameId:${dateKey(gameId)}:${goal.id}"
     fun read(gameId: Int, goal: GameGoal): GoalProgress {

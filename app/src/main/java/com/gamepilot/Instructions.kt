@@ -49,11 +49,11 @@ internal object Instructions {
             val h=time.groupValues[1].toInt()
             val m=time.groupValues[2].toInt()
             require(profile.packageName.isNotBlank())
-            return Intent("Enable daily schedule · ${profile.title} · %02d:%02d device time".format(h,m)) {
+            return Intent("Enable daily schedule · ${profile.title} · %02d:%02d ${profile.zoneLabel}".format(h,m)) {
                 val profiles=Profiles.all(c)
                 val latest=profiles.single { it.id==profile.id }
-                require(latest.packageName==profile.packageName)
-                val replacement=latest.copy(hour=h,minute=m,enabled=true)
+                require(latest.packageName==profile.packageName && latest.serverZone==profile.serverZone)
+                val replacement=latest.copy(hour=h,minute=m,enabled=true,daysMask=ServerCalendar.EVERY_DAY)
                 Profiles.save(c,profiles.map { if(it.id==profile.id) replacement else it })
                 Scheduler.schedule(c,replacement)
                 Opportunity.restore(c)

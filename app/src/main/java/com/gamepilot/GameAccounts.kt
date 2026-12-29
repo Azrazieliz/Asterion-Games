@@ -11,9 +11,8 @@ import org.json.JSONObject
 object GameAccounts {
     data class Account(val gameId: Int, val packageName: String, val region: String,
                        val playerId: String?, val confirmedAt: Long, val evidence: String)
-    private val pattern = Regex(
-        "(?i)(?:player\\s*id|account\\s*id|user\\s*id|uid|ユーザー\\s*id|玩家\\s*id)\\s*[:：#]?\\s*([A-Za-z0-9_-]{5,32})")
-    private val candidates = mutableMapOf<String, Pair<String, Long>>()
+    private val candidates = mutableMapOf<String, IdentityEvidence>()
+    @Synchronized fun foregroundChanged() = candidates.clear()
 
     fun region(gameId: Int): String = when(gameId) {
         22 -> "JP"
@@ -23,11 +22,17 @@ object GameAccounts {
     private fun prefs(context: Context) =
         context.getSharedPreferences("game_account_links_v1", Context.MODE_PRIVATE)
 
+    private fun scope(context: Context, game: GameProfile) =
+        Edition.of(context, game.id).key + "." + digest(game.packageName)
+
     fun current(context: Context, game: GameProfile): Account {
         val json = try {
-            JSONObject(prefs(context).getString(game.id.toString(), "{}") ?: "{}")
+            val links = prefs(context)
+            val legacy = links.getString(game.id.toString(), "{}")
+            JSONObject(links.getString(scope(context, game), legacy) ?: "{}")
         } catch (_: Exception) { JSONObject() }
-        val matchesPackage = json.optString("package") == game.packageName
+        val matchesPackage = json.optString("package") == game.packageName &&
+            json.optString("region") == Edition.of(context, game.id).server
         val uid = if (matchesPackage) json.optString("player_id").ifBlank { null } else null
         return Account(game.id, game.packageName, Edition.of(context,game.id).server, uid,
             if (uid == null) 0L else json.optLong("confirmed_at"),
@@ -39,43 +44,30 @@ object GameAccounts {
      */
     @Synchronized fun observe(context: Context, game: GameProfile, frame: LiveFrame) {
         if (game.packageName.isBlank()) return
-        // Labels and values may be adjacent separate OCR/accessibility nodes.
-        val visible = frame.texts.map { it.label.trim() }.filter { it.isNotEmpty() }
-        val joined = visible.joinToString(" ")
-        val profileLike = visible.any {
-            it.contains("profile",true) || it.contains("my account",true) ||
-            it.contains("プロフィール") || it.contains("个人信息")
+        val identity = scope(context, game)
+        val previous = current(context, game)
+        val evidence = candidates.getOrPut(identity) { IdentityEvidence() }
+        val result = evidence.inspect(frame.texts.map { it.label }, frame.time,
+            System.currentTimeMillis(), previous.playerId)
+        val store = AccountState(context, game).store
+        when (result.decision) {
+            IdentityEvidence.Decision.CONFLICT -> {
+                if (!store.getBoolean("accountConflict", false)) {
+                    store.edit().putBoolean("accountConflict", true).commit()
+                    Events.record(context, "${game.title}: conflicting live player IDs, input and learning paused")
+                }
+            }
+            IdentityEvidence.Decision.CONFIRMED -> {
+                if (previous.playerId == null) {
+                    val doc = JSONObject().put("package", game.packageName)
+                        .put("player_id", requireNotNull(result.player)).put("confirmed_at", frame.time)
+                        .put("region", previous.region).put("evidence", "repeated_live_uid")
+                    if (!prefs(context).edit().putString(identity, doc.toString()).commit()) return
+                    Events.record(context, "Verified account link for ${game.title}: labeled UID observed twice")
+                }
+                if (store.contains("accountConflict")) store.edit().remove("accountConflict").commit()
+            }
+            else -> Unit
         }
-        val plainId = if(profileLike)
-            Regex("(?i)(?:^|\\s)id\\s*[:：#]\\s*([A-Za-z0-9_-]{5,32})")
-                .find(joined)?.groupValues?.getOrNull(1)
-            else null
-        val detected = (
-            visible.mapNotNull { pattern.find(it)?.groupValues?.getOrNull(1) } +
-            listOfNotNull(pattern.find(joined)?.groupValues?.getOrNull(1), plainId)
-        ).distinct()
-        if (detected.size != 1) return
-        val uid = detected.single()
-        val identity="${game.id}:${game.packageName}"
-        val prior = candidates[identity]
-        if (prior?.first == uid && frame.time - prior.second >= 900L) {
-            candidates.remove(identity)
-            val previous = current(context, game)
-            val store=AccountState(context,game).store
-            if (previous.playerId == uid) {
-                if(store.contains("accountConflict")) store.edit().remove("accountConflict").commit()
-                return
-            }
-            if(previous.playerId!=null) {
-                if(!store.contains("accountConflict")) Events.record(context,"${game.title}: different live account, actions held until original account returns")
-                store.edit().putBoolean("accountConflict",true).commit()
-                return
-            }
-            val doc = JSONObject().put("package", game.packageName)
-                .put("player_id", uid).put("confirmed_at", frame.time)
-                .put("region", region(game.id)).put("evidence", "repeated_live_uid")
-            if (prefs(context).edit().putString(game.id.toString(), doc.toString()).commit())
-                Events.record(context, "Verified account link for ${game.title}: labeled UID observed twice")
-        } else if (prior?.first != uid || frame.time - prior.second >= 900L) candidates[identity] = uid to frame.time
     }
 }

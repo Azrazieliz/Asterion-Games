@@ -4,7 +4,6 @@ import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.Instant
-import java.time.ZoneId
 import kotlin.math.abs
 
 internal enum class PlayMode { DAILIES, FARM, EVENTS }
@@ -27,10 +26,10 @@ internal class AccountState(val context:Context,val game:GameProfile) {
             .putString("history."+record.getLong("at"),record.toString()).commit())
     }
     fun period(now:Long,cycle:String):String {
-        val date=Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault()).minusHours(game.resetHour.toLong()).toLocalDate()
+        val at = Instant.ofEpochMilli(now)
         return when(cycle) {
-            "daily" -> date.toString()
-            "weekly" -> date.minusDays(date.dayOfWeek.value-1L).toString()
+            "daily" -> game.calendar.day(at).toString()
+            "weekly" -> game.calendar.week(at).toString()
             else -> cycle
         }
     }

@@ -264,7 +264,7 @@ class MainActivity : Activity() {
                     else -> "Game detected • player ID not yet read"
                 },12f,muted))
                 if(game.enabled)
-                    info.addView(label("Routine scheduled at %02d:%02d".format(game.hour,game.minute),
+                    info.addView(label("Routine · %02d:%02d · ${game.zoneLabel}".format(game.hour,game.minute),
                         12f,accent))
                 line.addView(info,LinearLayout.LayoutParams(0,-2,1f))
                 line.addView(label("›",24f,muted))
