@@ -31,6 +31,7 @@ class GameAccessibilityService : AccessibilityService() {
     private var startGoalCounts = emptyMap<String, Int>()
     private var sessionObjectiveSignature = ""
     private var sessionAccount = ""
+    private var sessionScope = ""
     private var sessionTargetGoals = 0
     private var lastAction: Brain.Choice? = null
     private var lastBefore: LiveFrame? = null
@@ -117,15 +118,16 @@ class GameAccessibilityService : AccessibilityService() {
         main.post { startNext() }
     }
     fun enqueue(p: GameProfile) {
-        if (!AutomationControl.running(this)) {
-            if (AutomationControl.enabled(this)) ScheduledJobs.enqueue(this, p)
+        if (!AutomationControl.enabled(this)) return
+        if (!ScheduledJobs.enqueue(this, p)) {
+            Events.record(this, "${p.title}: unable to retain job, no input scheduled")
             return
         }
+        val scope = ScheduledJobs.identity(this, p)
+        if (!AutomationControl.running(this)) return
         main.post {
-            if (!AutomationControl.running(this)) {
-                if (AutomationControl.enabled(this)) ScheduledJobs.enqueue(this, p)
-                return@post
-            }
+            if (!AutomationControl.running(this) || scope != ScheduledJobs.identity(this, p) ||
+                !ScheduledJobs.recover(this, true).any { it.id == p.id }) return@post
             val current=Profiles.all(this).singleOrNull { it.id==p.id && it.packageName==p.packageName }?:return@post
             if (queue.none { it.id == p.id } && active?.id != p.id) queue.addLast(current)
             if (active == null) startNext()
@@ -174,8 +176,9 @@ class GameAccessibilityService : AccessibilityService() {
         } ?: return
         queue.remove(p)
         val configured=Profiles.all(this)
+        if (ScheduledJobs.recover(this, true).none { it.id == p.id }) { main.post { startNext() }; return }
         if(configured.count { it.packageName==p.packageName }!=1 ||
-            configured.none { it.id==p.id && it.packageName==p.packageName }) {
+            p !in configured) {
             Events.record(this,"${p.title}: ambiguous or changed package assignment")
             main.post { startNext() }
             return
@@ -186,7 +189,7 @@ class GameAccessibilityService : AccessibilityService() {
         account.pending(System.currentTimeMillis()).forEach { obligations[account.proofKey(it,System.currentTimeMillis())]=it }
         operationStarted=obligations.isNotEmpty()
         if (!operationStarted && activeGoals(this,p).isEmpty()) {
-            if(ScheduledJobs.eventOnly(this,p.id)) ScheduledJobs.cancel(this,p.id)
+            if(ScheduledJobs.eventOnly(this,p)) ScheduledJobs.cancel(this,p.id)
             Events.record(this,"No authorized objectives for ${p.title}")
             startNext()
             return
@@ -219,6 +222,7 @@ class GameAccessibilityService : AccessibilityService() {
                 sync.ownedCount + " character entries)")
         }
         active = p
+        sessionScope = ScheduledJobs.identity(this, p)
         playing=true
         SessionStatus.set(this,p.id,p.title,SessionStatus.Stage.RUNNING,
             "Launching and reading game")
@@ -251,8 +255,8 @@ class GameAccessibilityService : AccessibilityService() {
         val id = generation
         try {
             launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+            check(ScheduledJobs.started(this, p)) { "Unable to persist attempt" }
             startActivity(launch)
-            ScheduledJobs.started(this, p)
             acquireWakeLock(if (p.maxMinutes == 0) 3_600_000L
                 else p.maxMinutes.toLong() * 60_000L + 10_000L)
             Events.record(this, "Launching ${p.title}")
@@ -271,7 +275,7 @@ class GameAccessibilityService : AccessibilityService() {
             val hasObjectives = activeGoals(this,game).isNotEmpty() || operationStarted
             val context=AccountState(this,game)
             val now=System.currentTimeMillis()
-            val completed=!context.held && hasObjectives && brain.complete(game) && context.pending(now).isEmpty() &&
+            val completed=sameInstallation(game) && !context.held && hasObjectives && brain.complete(game) && context.pending(now).isEmpty() &&
                 obligations.all { (key,op) -> context.store.contains(key) && context.resolved(op,now) }
             ScheduledJobs.finished(this, game, completed)
             SessionStatus.set(this,game.id,game.title,
@@ -284,7 +288,7 @@ class GameAccessibilityService : AccessibilityService() {
                 val now = GoalLedger(this).read(game.id,goal).verifiedRuns
                 now >= goal.targetRuns && start < goal.targetRuns
             }
-            if (!context.held && sessionTargetGoals > 0 && sessionObjectiveSignature.isNotBlank()) {
+            if (sameInstallation(game) && !context.held && sessionTargetGoals > 0 && sessionObjectiveSignature.isNotBlank()) {
                 val result = StrategyExperiment.Run(
                     game.id, sessionAccount, if (game.adaptive) "adaptive" else "scripted",
                     sessionObjectiveSignature, sessionStartedAt,
@@ -314,7 +318,12 @@ class GameAccessibilityService : AccessibilityService() {
         try { if (wakeLock?.isHeld == true) wakeLock?.release() } catch (_: Exception) {}
         wakeLock = null
     }
+    private fun sameInstallation(p: GameProfile): Boolean =
+        ScheduledJobs.identity(this, p) == sessionScope &&
+            Profiles.all(this).singleOrNull { it.packageName == p.packageName } == p
+
     private fun currentPackageMatches(p: GameProfile): Boolean {
+        if (!sameInstallation(p)) return false
         val node = rootInActiveWindow
         if (node == null) return lastWindowPackage == p.packageName && foregroundSince>=launchStartedAt
         return try { node.packageName?.toString() == p.packageName } finally { node.recycle() }

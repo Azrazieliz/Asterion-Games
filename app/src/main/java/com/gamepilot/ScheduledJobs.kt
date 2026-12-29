@@ -1,81 +1,103 @@
 package com.gamepilot
 
 import android.content.Context
-import org.json.JSONArray
-import org.json.JSONObject
 
-/**
- * Durable scheduler-to-controller queue. Accessibility service process death no longer
- * drops an alarm silently. Jobs remain pending, not falsely marked completed.
- * Android background-start/lock restrictions still require a permitted launch path.
- */
+/** Jobs survive process death. Old entries lacking identity remain visible for
+ * review, never bindings to whichever package happens to occupy an ID now. */
 object ScheduledJobs {
     private const val KEY = "jobs"
-    private const val MAX_AGE = 24 * 60 * 60 * 1000L
-    private const val RETRY_COOLDOWN = 10 * 60 * 1000L
     private fun prefs(context: Context) = context.getSharedPreferences("scheduled_jobs_v1", 0)
-    private fun read(context: Context): List<Pair<Int, Long>> {
-        val raw = prefs(context).getString(KEY, "[]") ?: "[]"
+
+    internal fun identity(context: Context, game: GameProfile) =
+        digest("${game.id}|${game.packageName}|${Edition.of(context,game.id).key}")
+
+    private fun read(context: Context): List<PendingJob>? {
+        val store = prefs(context)
         return try {
-            val arr = JSONArray(raw)
-            (0 until arr.length()).map { idx ->
-                val o = arr.getJSONObject(idx)
-                o.getInt("id") to o.getLong("queuedAt")
-            }.filter { (_, time) ->
-                time > 0L && System.currentTimeMillis() - time in 0..MAX_AGE
-            }.distinctBy { it.first }
-        } catch (_: Exception) { emptyList() }
+            PendingJob.decode(store.getString(KEY, "[]") ?: "[]",
+                { store.getBoolean("eventOnly.$it", false) }, { store.getLong("lastAttempt_$it", 0L) })
+        } catch (_: Exception) { null } // Preserve malformed records until explicit recovery.
     }
-    private fun store(context: Context, values: List<Pair<Int, Long>>) {
-        val arr = JSONArray()
-        values.forEach { (id, time) ->
-            arr.put(JSONObject().put("id", id).put("queuedAt", time))
-        }
-        prefs(context).edit().putString(KEY, arr.toString()).commit()
+
+    private fun write(context: Context, jobs: List<PendingJob>): Boolean =
+        prefs(context).edit().putString(KEY, PendingJob.encode(jobs)).commit()
+
+    @Synchronized fun eventOnly(context: Context, game: GameProfile): Boolean {
+        val jobs = read(context) ?: return true
+        val scope = identity(context, game)
+        return jobs.any { it.scope == scope && it.game == game.id && it.eventOnly }
     }
-    fun eventOnly(context:Context,id:Int):Boolean {
-        if(!prefs(context).getBoolean("eventOnly.$id",false)) return false
-        if(read(context).any { it.first==id }) return true
-        prefs(context).edit().remove("eventOnly.$id").apply()
-        return false
-    }
-    @Synchronized fun enqueue(context: Context, game: GameProfile,eventOnly:Boolean?=null) {
-        val old = read(context)
-        if(old.none { it.first==game.id }) {
-            prefs(context).edit().putBoolean("eventOnly.${game.id}",eventOnly==true).commit()
-            store(context,old+(game.id to System.currentTimeMillis()))
-        } else if(eventOnly==false) prefs(context).edit().remove("eventOnly.${game.id}").commit()
-    }
-    @Synchronized fun started(context: Context, game: GameProfile) {
-        enqueue(context, game)
-        prefs(context).edit().putLong("lastAttempt_${game.id}", System.currentTimeMillis()).commit()
-        Events.record(context, "${game.title}: job in progress; retained until verified")
-    }
-    @Synchronized fun finished(context: Context, game: GameProfile, verified: Boolean) {
-        if (verified) {
-            store(context, read(context).filterNot { it.first == game.id })
-            prefs(context).edit().remove("lastAttempt_${game.id}").remove("eventOnly.${game.id}").apply()
-        }
-        Events.record(context, "${game.title}: ${if (verified) "job verified and dequeued" else "unfinished job retained for retry"}")
-    }
-    @Synchronized fun cancel(context:Context,id:Int) {
-        store(context,read(context).filterNot { it.first==id })
-        prefs(context).edit().remove("lastAttempt_$id").remove("eventOnly.$id").commit()
-    }
-    @Synchronized fun cancelAll(context: Context) {
-        store(context, emptyList())
-        prefs(context).edit().clear().apply()
-    }
-    @Synchronized fun recover(context: Context, ignoreCooldown: Boolean = false): List<GameProfile> {
-        val profiles = Profiles.all(context)
-        val pending = read(context)
-        store(context, pending)
+
+    @Synchronized fun enqueue(context: Context, game: GameProfile, eventOnly: Boolean? = null): Boolean {
+        if (game.packageName.isBlank()) return false
+        val jobs = read(context) ?: return false
+        val scope = identity(context, game)
         val now = System.currentTimeMillis()
-        return pending.mapNotNull { (id, _) ->
-            val previous = prefs(context).getLong("lastAttempt_$id", 0L)
-            if (!ignoreCooldown && previous > 0 && now - previous < RETRY_COOLDOWN) null
-            else profiles.find { it.id == id && it.packageName.isNotBlank() }
-        }
+        val old = jobs.firstOrNull { it.game == game.id && it.scope == scope }
+        val next = old?.coalesce(eventOnly, now) ?: PendingJob(game.id, scope, now, eventOnly == true)
+        return old == next || write(context, jobs - listOfNotNull(old).toSet() + next)
     }
-    fun pendingCount(context: Context) = read(context).size
+
+    @Synchronized fun started(context: Context, game: GameProfile): Boolean {
+        if (!enqueue(context, game)) return false
+        val jobs = read(context) ?: return false
+        val scope = identity(context, game)
+        val now = System.currentTimeMillis()
+        if (!write(context, jobs.map { if (it.game == game.id && it.scope == scope) it.copy(attempt = now) else it }))
+            return false
+        Events.record(context, "${game.title}: job in progress, retained until verified")
+        return true
+    }
+
+    @Synchronized fun finished(context: Context, game: GameProfile, verified: Boolean) {
+        val scope = identity(context, game)
+        if (verified) {
+            val jobs = read(context)
+            if (jobs == null || !write(context, jobs.filterNot { it.game == game.id && it.scope == scope })) {
+                Events.record(context, "${game.title}: verified, unable to update queue")
+                return
+            }
+        }
+        Events.record(context, "${game.title}: ${if (verified) "verified and dequeued" else "unfinished, retained for retry"}")
+    }
+
+    @Synchronized fun cancel(context: Context, id: Int) {
+        val game = Profiles.all(context).singleOrNull { it.id == id } ?: return
+        val scope = identity(context, game)
+        val jobs = read(context) ?: return
+        if (!write(context, jobs.filterNot { it.game == id && it.scope == scope }))
+            Events.record(context, "Unable to cancel pending work for ${game.title}")
+    }
+
+    @Synchronized fun cancelAll(context: Context) {
+        if (!prefs(context).edit().clear().commit()) Events.record(context, "Queue clear failed")
+    }
+
+    @Synchronized fun recover(context: Context, ignoreCooldown: Boolean = false): List<GameProfile> {
+        val profiles = Profiles.all(context).associateBy { it.id }
+        val now = System.currentTimeMillis()
+        return read(context).orEmpty().sortedBy { it.queuedAt }.mapNotNull { job ->
+            val game = profiles[job.game] ?: return@mapNotNull null
+            game.takeIf { it.packageName.isNotBlank() && job.ready(identity(context, it), now, ignoreCooldown) }
+        }.distinctBy { it.id }
+    }
+
+    fun pendingCount(context: Context) = read(context)?.size ?: 0
+
+    internal fun held(context: Context, game: GameProfile): List<PendingJob>? {
+        val scope = identity(context, game)
+        return read(context)?.filter { it.game == game.id && it.scope != scope }
+    }
+
+    @Synchronized internal fun review(context: Context, game: GameProfile, job: PendingJob, resume: Boolean) {
+        val current = Profiles.all(context).single { it.id == game.id }
+        check(current == game && held(context, current)?.contains(job) == true) { "Profile or job changed. Refresh first." }
+        val jobs = requireNotNull(read(context))
+        val next = jobs - job
+        if (!resume) { check(write(context, next)); return }
+        require(game.packageName.isNotBlank())
+        val scope = identity(context, game)
+        require(next.none { it.scope == scope }) { "Finish the current job before resuming this one." }
+        check(write(context, next + job.copy(scope = scope, queuedAt = System.currentTimeMillis(), attempt = 0)))
+    }
 }

@@ -24,7 +24,10 @@ object Scheduler {
         val enabled = AutomationControl.enabled(context) && p.enabled && p.packageName.isNotBlank()
         val due = enabled && prefs.getString("scope.${p.id}", null) == key && p.calendar.due(previous, now)
         if (due) {
-            ScheduledJobs.enqueue(context, p, eventOnly = false)
+            if (!ScheduledJobs.enqueue(context, p, eventOnly = false)) {
+                Events.record(context, "${p.title}: unable to persist due routine. Queue needs review.")
+                return
+            }
             when {
                 !AutomationControl.running(context) -> Events.record(context, "${p.title}: routine retained while paused")
                 GameAccessibilityService.instance == null -> Events.record(context, "${p.title}: waiting for accessibility")

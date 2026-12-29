@@ -127,7 +127,10 @@ class EventWindowReceiver:BroadcastReceiver() {
         val event=a.event(segments[1])?:return
         if(event.optString("revision")!=intent.getStringExtra("revision") ||
             a.pending(System.currentTimeMillis()).none { it.optString("event")==segments[1] }) return
-        ScheduledJobs.enqueue(context,game,eventOnly=true)
+        if (!ScheduledJobs.enqueue(context,game,eventOnly=true)) {
+            Events.record(context, "${game.title}: could not queue event")
+            return
+        }
         if(AutomationControl.running(context)) GameAccessibilityService.instance?.enqueue(game)
     }
 }

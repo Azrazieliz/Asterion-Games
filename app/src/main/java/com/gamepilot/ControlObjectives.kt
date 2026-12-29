@@ -48,7 +48,7 @@ object ControlObjectives {
                     else -> {
                         check(current.enabled && current.adaptive && AutomationControl.running(c) && !account.held)
                         check(activeGoals(c,current).isNotEmpty() || account.pending(System.currentTimeMillis()).isNotEmpty())
-                        ScheduledJobs.enqueue(c,current)
+                        check(ScheduledJobs.enqueue(c,current))
                         service?.enqueue(current)
                         "queued"
                     }

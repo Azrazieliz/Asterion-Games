@@ -71,7 +71,8 @@ internal class AccountState(val context:Context,val game:GameProfile) {
     }
     fun pending(now:Long):List<JSONObject> {
         val all=entries("operation.")
-        return all.filter { op -> (!ScheduledJobs.eventOnly(context,game.id) || op.optString("mode")=="EVENTS") && available(op,now) && op.words("depends").all { id ->
+        val restricted = ScheduledJobs.eventOnly(context,game)
+        return all.filter { op -> (!restricted || op.optString("mode")=="EVENTS") && available(op,now) && op.words("depends").all { id ->
             all.any { it.getString("id")==id && resolved(it,now) }
         }}.sortedWith(compareBy<JSONObject> {
             when(it.getString("mode")) { "EVENTS" -> 0; "DAILIES" -> 1; else -> 2 }
@@ -353,7 +354,7 @@ internal class SemanticSession(private val account:AccountState) {
 
 internal fun activeGoals(c:Context,g:GameProfile):List<GameGoal> {
     val account=AccountState(c,g)
-    if(ScheduledJobs.eventOnly(c,g.id)) return emptyList()
+    if(ScheduledJobs.eventOnly(c,g)) return emptyList()
     return GoalSettings.get(c,g.id).filter { goal ->
         goal.enabled && when(goal.type) {
             GoalType.FARMING -> g.id !in listOf(22,26) && account.enabled(PlayMode.FARM) &&

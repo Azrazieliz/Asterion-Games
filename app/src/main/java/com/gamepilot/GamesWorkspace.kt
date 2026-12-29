@@ -200,6 +200,25 @@ class GamesWorkspace:Activity() {
             check(AutomationControl.running(this)) { "Resume automation first" }
             requireNotNull(GameAccessibilityService.instance) { "Accessibility controller unavailable" }.enqueue(profile)
         }
+        val heldJobs = ScheduledJobs.held(this, profile)
+        if (heldJobs == null) text("The saved queue is unreadable. Export a backup before using Off to clear pending work.")
+        heldJobs.orEmpty().forEach { job ->
+            val game = profile
+            text("Suspended · " + Date(job.queuedAt) + if (job.eventOnly) " · Event" else " · Routine")
+            button("Review suspended job") {
+                AlertDialog.Builder(this).setTitle("Run current objectives for ${game.title}?")
+                    .setMessage("The original installation or edition could not be matched. Requeue only if ${game.packageName} on ${a.edition.server} is correct. The current objectives and permissions will apply.")
+                    .setPositiveButton("Requeue") { _, _ -> safe {
+                        check(AutomationControl.enabled(this)) { "Enable automation first" }
+                        ScheduledJobs.review(this, game, job, true)
+                        if (AutomationControl.running(this)) GameAccessibilityService.instance?.enqueue(game)
+                        show()
+                    } }.setNeutralButton("Discard job") { _, _ -> safe {
+                        ScheduledJobs.review(this, game, job, false)
+                        show()
+                    } }.setNegativeButton("Keep suspended", null).show()
+            }
+        }
         text("Account and inventory",true)
         val roster=AccountKnowledge.roster(a)
         text("${roster.size} owned entries · Personal and Codex declarations")
