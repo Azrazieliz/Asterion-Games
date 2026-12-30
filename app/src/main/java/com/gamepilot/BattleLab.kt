@@ -63,12 +63,16 @@ internal class Combatant(val spec:JSONObject) {
 /** Turn order, formulas, activation windows and metric all come from one versioned scenario. */
 internal class BattleLab(private val book:GameBook, private val scenario:JSONObject, seed:Long) {
     private val random=Random(seed)
+    private val decimalRules=mutableMapOf<String,NumericRule>()
     private val units=scenario.rows("units").map { Combatant(JSONObject(it.toString())) }
     private var turn=0
     private val log=JSONArray()
     private val active=mutableSetOf<Pair<String,String>>()
     private fun distance(a:Combatant,b:Combatant)=abs(a.x-b.x)+abs(a.y-b.y)
     private fun amount(rule:JSONObject,a:Combatant,b:Combatant):Long {
+        require(listOf("constant","formula","decimalFormula").count(rule::has)==1) {
+            "Specify exactly one constant or calculation"
+        }
         if(rule.has("constant")) return rule.getLong("constant")
         val variables=rule.getJSONObject("variables")
         val input=variables.keys().asSequence().associateWith { key ->
@@ -82,6 +86,13 @@ internal class BattleLab(private val book:GameBook, private val scenario:JSONObj
                 "rules" -> scenario.getJSONObject("constants").getLong(ref.substringAfter('.'))
                 else -> error("Unresolved operand $ref")
             }
+        }
+        if(rule.has("decimalFormula")) {
+            val text=rule.getString("decimalFormula")
+            val compiled=decimalRules.getOrPut(text) { NumericRule.compile(text) }
+            require(input.keys.containsAll(compiled.references)) { "Unbound combat operand" }
+            val result=compiled.evaluate(input.mapValues { it.value.toBigDecimal() })
+            return result.longValueExact() // Fractional outcomes need explicit floor, ceil or round.
         }
         return book.calculate(rule.getString("formula"),input)
     }

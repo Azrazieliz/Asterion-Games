@@ -35,6 +35,8 @@ Work only on `work/games-native-implementation-20261213`. Fetch this ref before 
 
 - Migration v2 preserves the original rows in both SQLite databases. Goals, failures, policy weights and route queries now distinguish subsequent package and edition assignments, with original records available on return. The offline Gradle build passed 90 JVM tests and compiled five additional Android instrumentation cases. The software emulator restarted its Android system process during first boot, so no Android test pass is claimed.
 
+- Decimal combat rules can use conditional formulas, curves and explicit rounding alongside native integer calculations. A dependency graph updates only affected values and rolls back failed edits. The discrete-event engine supports paired seeded sensitivity studies, traces, conditional updates and comparison with observations. Ten targeted JVM tests passed including 900 randomized graph updates and 2,048 paired stochastic trials. Editor, Codex integration and device checks follow.
+
 ## Open work and continuation
 
 1. Verify native invocation, sensors, power management and authorized gestures on Android. Compare signer fingerprints before any future upgrade.
