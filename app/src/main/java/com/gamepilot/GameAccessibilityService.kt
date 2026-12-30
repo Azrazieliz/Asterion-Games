@@ -75,11 +75,11 @@ class GameAccessibilityService : AccessibilityService() {
                 val candidates = Profiles.all(this).filter { it.packageName == pkg }
                 if (candidates.size == 1) {
                     val live = VisionBus.latest
-                    val frame = if (live != null && now - live.time in 0..2500L) live
-                        else UiTreePerception.snapshot(rootInActiveWindow, resources.displayMetrics, pkg)
+                    val frame = LiveUnderstanding.fuse(live?.takeIf { now-it.time in 0..2500L && it.time>=foregroundSince },
+                        UiTreePerception.snapshot(rootInActiveWindow, resources.displayMetrics, pkg))
                     if (frame != null && frame.time>=foregroundSince && pkg==lastWindowPackage) {
                         GameAccounts.observe(this,candidates.single(),frame)
-                        if(!playing && !AccountState(this,candidates.single()).held) {
+                        if(!playing && !frame.conflictingCount && !AccountState(this,candidates.single()).held) {
                             demonstrations.after(candidates.single(),frame)
                             bulletins.observe(AccountState(this,candidates.single()),frame)
                         }
@@ -355,10 +355,13 @@ class GameAccessibilityService : AccessibilityService() {
             System.currentTimeMillis() - live.time in 0..2500) live
             else null
         val frame=LiveUnderstanding.fuse(visual,UiTreePerception.snapshot(rootInActiveWindow,resources.displayMetrics,p.packageName))
-        if (frame == null || System.currentTimeMillis() - frame.time > 3_000) {
+        if (frame?.conflictingCount == true) GameAccounts.observe(this, p, frame)
+        if (frame == null || frame.conflictingCount || System.currentTimeMillis() - frame.time !in 0..3_000) {
             if (missingFramesSince == 0L) {
                 missingFramesSince = System.currentTimeMillis()
-                Events.record(this, "${p.title}: no live pixels or accessible UI elements; cannot navigate without perception")
+                Events.record(this, if (frame?.conflictingCount == true)
+                    "${p.title} · conflicting numeric observations, waiting for agreement"
+                    else "${p.title} · waiting for a fresh view of the game")
             }
             if (System.currentTimeMillis() - missingFramesSince >= 30_000) {
                 brain.unresolved(p, "Live perception unavailable for 30 seconds")
@@ -436,7 +439,7 @@ class GameAccessibilityService : AccessibilityService() {
             if (canInspect) {
                 val attempted = exploredScenes.filter { it.startsWith("$scene:") }
                     .map { it.substringAfterLast(':') }.toSet()
-                val hints = frame.texts.filter { !it.bounds.isEmpty && frame.width > 0 && frame.height > 0 }
+                val hints = frame.texts.filter { !it.disputed && !it.bounds.isEmpty && frame.width > 0 && frame.height > 0 }
                     .map { seen ->
                         SafeExploration.Hint(seen.label,
                             seen.bounds.centerX().toFloat() / frame.width,
@@ -495,14 +498,15 @@ class GameAccessibilityService : AccessibilityService() {
             getSystemService(KeyguardManager::class.java)?.isKeyguardLocked!=false) { finish(id); return }
         val step = p.actions[index]
         if(step !is GameAction.Wait) {
-            val observation=VisionBus.latest?.takeIf { it.time>=foregroundSince && System.currentTimeMillis()-it.time in 0..2000 }
-                ?:UiTreePerception.snapshot(rootInActiveWindow,resources.displayMetrics,p.packageName)
+            val observation=LiveUnderstanding.fuse(VisionBus.latest?.takeIf {
+                it.time>=foregroundSince && System.currentTimeMillis()-it.time in 0..2000
+            },UiTreePerception.snapshot(rootInActiveWindow,resources.displayMetrics,p.packageName))
             if(observation!=null && observation.time<=lastGestureAt) {
                 main.postDelayed({ scripted(p,index,id) },300)
                 return
             }
             if (observation != null) GameAccounts.observe(this, p, observation)
-            if(AccountState(this,p).held || observation==null || TacticalInput.protectedScene(p.id,observation) || observation.texts.isEmpty() || observation.textValues().any(AccountState::unsafe) ||
+            if(AccountState(this,p).held || observation==null || observation.conflictingCount || observation.texts.any { it.disputed } || TacticalInput.protectedScene(p.id,observation) || observation.texts.isEmpty() || observation.textValues().any(AccountState::unsafe) ||
                 ShoujoKaisenResources.needsStructuredResourceDecision(p.id,observation.textValues())) { finish(id); return }
         }
         if (step is GameAction.Wait) {

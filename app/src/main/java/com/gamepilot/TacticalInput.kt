@@ -24,7 +24,7 @@ internal object TacticalInput {
         if(game!=26) return false
         if(words.any { arena.matches(it) }) {
             val rank=words.mapNotNull { ownRank.matchEntire(it)?.groupValues?.get(1)?.toIntOrNull() }.distinct().singleOrNull()
-            val ranks=frame.texts.filter { GameKnowledge.normalize(it.label).matches(Regex("""^(?:rank )?#?[0-9]{1,5}(?:st|nd|rd|th)?$""")) }
+            val ranks=frame.texts.filter { !it.disputed && GameKnowledge.normalize(it.label).matches(Regex("""^(?:rank )?#?[0-9]{1,5}(?:st|nd|rd|th)?$""")) }
             val row=ranks.filter { it.bounds.centerX()<box.left && it.bounds.centerY() in box.top..box.bottom }.singleOrNull()
             val fourth=row!=null && GameKnowledge.normalize(row.label) in setOf("4","4th","#4","rank 4","rank #4")
             return label=="challenge" && AttackOnTimePolicy.pvp(rank,fourth)==AttackOnTimePolicy.Decision.CHALLENGE_CURRENT_FOURTH
@@ -38,7 +38,7 @@ internal object TacticalInput {
     fun resolve(frame:LiveFrame,old:LiveFrame,step:JSONObject,game:Int):LiveInput? {
         val label=GameKnowledge.normalize(step.getString("action"))
         val flow=step.optString("control","TAP")
-        fun locate(f:LiveFrame,text:String):Rect?=f.texts.filter { GameKnowledge.normalize(it.label)==text &&
+        fun locate(f:LiveFrame,text:String):Rect?=f.texts.filter { !it.disputed && GameKnowledge.normalize(it.label)==text &&
             !it.bounds.isEmpty && allowed(game,f,text,it.bounds) }.singleOrNull()?.bounds
         val current=locate(frame,label)?:return null
         val previous=locate(old,label)?:return null

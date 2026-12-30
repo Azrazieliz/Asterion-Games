@@ -15,6 +15,10 @@ android {
     compileSdk = 35
     defaultConfig {
         applicationId = "com.gamepilot"
+        // ML Kit ships extra ABIs. Only advertise ABIs with a complete Control kernel.
+        if (providers.environmentVariable("GAMES_NATIVE_PROFILE").orNull == "vulkan") {
+            ndk.abiFilters += "arm64-v8a"
+        }
         minSdk = 29
         targetSdk = 35
         versionCode = 12
@@ -36,6 +40,9 @@ val kernelDir = layout.buildDirectory.dir("generated/asterion")
 val kernelSource = rootProject.file("native/dependency.py")
 val prepareGamesKernel by tasks.registering(Exec::class) {
     inputs.file(kernelSource)
+    inputs.file(rootProject.file("native/vulkan.py"))
+    inputs.property("profile", providers.environmentVariable("GAMES_NATIVE_PROFILE").orElse("qairt"))
+    environment("PYTHONDONTWRITEBYTECODE", "1")
     outputs.dir(kernelDir)
     commandLine("python3", kernelSource.absolutePath, kernelDir.get().asFile.absolutePath)
 }

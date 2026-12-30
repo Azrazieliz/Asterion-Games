@@ -25,9 +25,13 @@ Work only on `work/games-native-implementation-20261213`. Fetch this ref before 
 
 - Team studies now enumerate small position assignments and adaptively sample bigger spaces using non-dominated team substitutions, swaps and seeded exploration. Exact totals determine fronts. Coverage, rejected candidates and standard errors are visible. All 75 JVM tests passed, including 100 generated Pareto comparisons, a 50,000-member roster with interrupted search replay, and near-Long-limit statistics. Physical-device simulation performance remains unmeasured.
 
+- Linux ARM64 debug build verified with `GAMES_NATIVE_PROFILE=vulkan`, NDK 29, Rust 1.101.0, glslang 15.1, Gradle 8.11.1 and JDK 17. Pinned Control and WP09 source verification, JNI exports, CPU/Vulkan libraries and 49 NoWorld definitions passed. Use `python3 native/verify_apk.py app/build/outputs/apk/debug/app-debug.apk` after assembly. QAIRT remains a separate licensed build path. APK v2 signature verified with a local debug key, unconfirmed against any installed app.
+
+- Multilingual OCR and accessibility evidence are aligned spatially. Ambiguous targets are withheld, conflicting numeric readings suspend adaptation and generation checks discard delayed OCR after a foreground change or resize. 79 tests passed across 15 Gradle JVM suites, including repeated inventory grids and clipped controls. No device input or deployment performed.
+
 ## Open work and continuation
 
-1. Finish the pinned ARM64 Control/WP09 build, check JNI exports, consolidate unit tests and APK signing verification. Compare fingerprints before any future upgrade.
+1. Verify native invocation, sensors, power management and authorized gestures on Android. Compare signer fingerprints before any future upgrade.
 2. Finish multi-account isolation, queue recovery and safe action reconciliation. Expand perception, action types, novel-objective learning, policy enforcement, farming and event planning.
 3. Extend autonomous sourced research and Codex schema, dynamic mechanics, experimental calibration, independent optimization and native workflows. Verify provenance and account isolation.
 4. Complete UI, transactional backup/recovery, performance and lifecycle work. Exercise all 17 acceptance scenarios and record separate device results. No general intelligence, signing continuity or unattended play qualification is claimed.

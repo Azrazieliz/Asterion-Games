@@ -8,13 +8,14 @@ import kotlin.math.ln
 import kotlin.math.sqrt
 
 /** Live transient frame descriptors only: no screenshot navigation or stored bitmap history. */
-data class SeenText(val label: String, val bounds: Rect)
+data class SeenText(val label: String, val bounds: Rect, val disputed: Boolean = false)
 data class LiveFrame(
     val time: Long,
     val width: Int,
     val height: Int,
     val tiles: IntArray,
-    val texts: List<SeenText>
+    val texts: List<SeenText>,
+    val conflictingCount: Boolean = false
 ) {
     fun sceneKey(): String {
         val tileKey = tiles.filterIndexed { i, _ -> i % 3 == 0 }
@@ -27,7 +28,22 @@ data class LiveFrame(
 }
 object VisionBus {
     @Volatile var latest: LiveFrame? = null
-    fun reset() { latest = null; IconMemory.clear() }
+        private set
+    @Volatile var generation = 0L
+        private set
+
+    @Synchronized internal fun publish(version: Long, frame: LiveFrame, bitmap: android.graphics.Bitmap) {
+        if (version != generation || frame.time <= (latest?.time ?: 0L)) return
+        IconMemory.capture(bitmap, frame.time)
+        latest = frame
+    }
+
+    @Synchronized fun reset() {
+        generation++
+        latest = null
+        IconMemory.clear()
+        Movement.reset()
+    }
 }
 
 /**
@@ -140,7 +156,7 @@ class Brain(private val context: Context) {
             if (DragonMineWars.identify(frame.textValues()) == DragonMineWars.Screen.MAP) {
                 val goal = activeGoals(context, game)
                     .firstOrNull { it.enabled && it.type == GoalType.DAILIES }
-                val ownMines = frame.texts.firstOrNull {
+                val ownMines = frame.texts.filterNot { it.disputed }.singleOrNull {
                     it.label.lowercase().contains("my dragon mine") &&
                     !it.bounds.isEmpty
                 }
@@ -185,7 +201,7 @@ class Brain(private val context: Context) {
                 GoalType.FARMING -> 0.2
             }
             frame.texts.forEach { seen ->
-                if (seen.bounds.isEmpty || frame.width < 1 || frame.height < 1) return@forEach
+                if (seen.disputed || seen.bounds.isEmpty || frame.width < 1 || frame.height < 1) return@forEach
                 val word = GameKnowledge.normalize(seen.label)
                 if (game.id == 26 &&
                     AttackOnTimeVideoProfile.identify(frame.textValues()) ==
@@ -228,7 +244,7 @@ class Brain(private val context: Context) {
             // A cached path must have recorded verified evidence, directly or one step ahead.
             val remembered = graph.recommend(game, goal, scene)
             val rememberedTarget=remembered?.let { edge -> frame.texts.singleOrNull { seen ->
-                GameKnowledge.normalize(seen.label)==edge.label.removePrefix("ocr:") && !seen.bounds.isEmpty &&
+                !seen.disputed && GameKnowledge.normalize(seen.label)==edge.label.removePrefix("ocr:") && !seen.bounds.isEmpty &&
                     Movement.latest?.moving(seen.bounds,frame)!=true
             }}
             if (!resourceSensitiveScreen && !TacticalInput.protectedScene(game.id,frame) && remembered != null &&
@@ -251,7 +267,7 @@ class Brain(private val context: Context) {
             // Explicitly configured actions can be learned against the current observed scene.
             // Adaptive replay must not execute unclassified screen-coordinate macros
             // on a screen where free and paid gacha offers coexist.
-            val scriptedCandidates = if (resourceSensitiveScreen || TacticalInput.protectedScene(game.id,frame) || frame.textValues().any(AccountState::unsafe)) emptyList()
+            val scriptedCandidates = if (frame.texts.any { it.disputed } || resourceSensitiveScreen || TacticalInput.protectedScene(game.id,frame) || frame.textValues().any(AccountState::unsafe)) emptyList()
                 else if (game.id == 26 &&
                 AttackOnTimeVideoProfile.identify(frame.textValues()) ==
                     AttackOnTimeVideoProfile.Scene.HERO_DRAW) emptyList()

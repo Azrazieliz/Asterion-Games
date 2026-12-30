@@ -55,7 +55,7 @@ class LiveVisionService : Service() {
     private var reader: ImageReader? = null
     private var display: VirtualDisplay? = null
     private var lastTime = 0L
-    private var closing = false
+    @Volatile private var closing = false
     private var densityDpi = 1
     private var reusablePixels: ByteBuffer? = null
     private val maxOcrWidth = 1080
@@ -120,7 +120,9 @@ class LiveVisionService : Service() {
         val image = try { source.acquireLatestImage() } catch (_: Exception) { null } ?: return
         try {
             val now = System.currentTimeMillis()
-            if(!closing && GameAccessibilityService.instance?.playing==true) Movement.observe(image,now)
+            if (closing || source !== reader) return
+            val version = VisionBus.generation
+            if (GameAccessibilityService.instance?.playing==true) Movement.observe(image,now,version)
             if (closing || processing.get() || now - lastTime < 700) return
             processing.set(true)
             lastTime = now
@@ -150,20 +152,27 @@ class LiveVisionService : Service() {
             val tiles = sampleTiles(bitmap)
             val input = InputImage.fromBitmap(bitmap, 0)
             val jobs = recognizers.map { it.process(input) }
-            Tasks.whenAllComplete(jobs).addOnCompleteListener {
-                val texts = jobs.mapNotNull { task ->
-                    if (task.isSuccessful) task.result as? Text else null
-                }.flatMap { result ->
-                    result.textBlocks.flatMap { block -> block.lines }
-                }.mapNotNull { line ->
-                    line.boundingBox?.let { SeenText(line.text, it) }
-                }.distinctBy { it.label to it.bounds.toShortString() }
-                if (!closing) {
-                    IconMemory.capture(bitmap,now)
-                    VisionBus.latest = LiveFrame(now, bitmap.width, bitmap.height, tiles, texts)
+            Tasks.whenAllComplete(jobs).addOnCompleteListener(java.util.concurrent.Executor { task ->
+                if (handler?.post(task) != true) task.run()
+            }) {
+                try {
+                    if (closing || version != VisionBus.generation || source !== reader) return@addOnCompleteListener
+                    val texts = jobs.mapNotNull { task ->
+                        if (task.isSuccessful) task.result as? Text else null
+                    }.flatMap { result ->
+                        result.textBlocks.flatMap { block -> block.lines }
+                    }.mapNotNull { line ->
+                        line.boundingBox?.let { SeenText(line.text, it) }
+                    }.distinctBy { it.label to it.bounds.toShortString() }
+                    val frame = LiveUnderstanding.reconcile(LiveFrame(now, bitmap.width, bitmap.height, tiles, texts))
+                    if (!closing && System.currentTimeMillis() - now in 0..2500)
+                        VisionBus.publish(version, frame, bitmap)
+                } catch (error: Exception) {
+                    Events.record(this, "Recognition failed · ${error.javaClass.simpleName}")
+                } finally {
+                    bitmap.recycle()
+                    processing.set(false)
                 }
-                bitmap.recycle()
-                processing.set(false)
             }
         } catch (error: Exception) {
             processing.set(false)
@@ -176,6 +185,7 @@ class LiveVisionService : Service() {
         val previous = reader ?: return
         if (previous.width == width && previous.height == height) return
         try {
+            VisionBus.reset()
             // Prevent outstanding OCR callbacks from accessing a released reader.
             previous.setOnImageAvailableListener(null, null)
             val next = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 3)
@@ -212,7 +222,6 @@ class LiveVisionService : Service() {
         display?.release()
         reader?.close()
         projection?.stop()
-        handler?.removeCallbacksAndMessages(null)
         worker?.quitSafely()
         recognizers.forEach { it.close() }
         reusablePixels = null

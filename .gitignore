@@ -3,3 +3,5 @@
 .ci-signing/
 .idea/
 local.properties
+
+.kotlin/

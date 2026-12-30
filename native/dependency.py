@@ -20,7 +20,14 @@ with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
     git("sparse-checkout","set","scripts","native/control-intelligence","shared/asterion-files","docs/control-native-intelligence")
     git("checkout","--detach",control)
     delivery = Path(tmp) / "delivery"
-    subprocess.run([sys.executable, str(root/"scripts/build_control_native.py"), str(delivery)], cwd=root, check=True)
+    profile = os.environ.get("GAMES_NATIVE_PROFILE", "qairt")
+    if profile == "vulkan":
+        import vulkan
+        vulkan.build(root, delivery)
+    elif profile == "qairt":
+        subprocess.run([sys.executable, str(root/"scripts/build_control_native.py"), str(delivery)], cwd=root, check=True)
+    else:
+        raise ValueError(f"Unknown Games native profile: {profile}")
     if out.exists():
         shutil.rmtree(out)
     delivery.rename(out)

@@ -29,7 +29,13 @@ internal object Movement {
     private var last:IntArray?=null
     private var priorTime=0L
     @Volatile var latest:Field?=null; private set
-    fun observe(image:Image,time:Long) {
+    @Synchronized fun reset() {
+        last=null
+        priorTime=0L
+        latest=null
+    }
+    @Synchronized fun observe(image:Image,time:Long,version:Long) {
+        if (version != VisionBus.generation) return
         if(time-priorTime<65) return
         val plane=image.planes.firstOrNull()?:return
         if(plane.pixelStride!=4) return
@@ -49,19 +55,33 @@ internal object Movement {
 }
 
 internal object LiveUnderstanding {
+    fun reconcile(frame: LiveFrame): LiveFrame {
+        val readings = frame.texts.map { text ->
+            val box = text.bounds
+            SpatialEvidence.Observation(text.label, SpatialEvidence.Box(box.left,box.top,box.right,box.bottom))
+        }
+        val fused = SpatialEvidence.fuse(frame.width, frame.height, readings)
+        val lines = fused.lines.map {
+            val b = it.box
+            SeenText(it.label, Rect(b.x0,b.y0,b.x1,b.y1), b in fused.ambiguous)
+        }
+        return frame.copy(texts = lines, conflictingCount = frame.conflictingCount || fused.conflictingCount)
+    }
+
     fun fuse(visual:LiveFrame?,tree:LiveFrame?):LiveFrame? {
-        if(visual==null) return tree
-        if(tree==null || abs(visual.time-tree.time)>1200 || tree.width<=0 || tree.height<=0) return visual
+        if(visual==null) return tree?.let(::reconcile)
+        if(tree==null) return visual
+        if(tree.width<=0 || tree.height<=0) return null
         val sx=visual.width.toFloat()/tree.width
         val sy=visual.height.toFloat()/tree.height
-        if(abs(sx-sy)>0.03f) return visual
+        if(abs(sx-sy)>0.03f) return null
+        if(abs(visual.time-tree.time)>1200) return reconcile(tree)
         val combined=visual.texts.toMutableList()
         tree.texts.forEach { node ->
             val rect=node.bounds.let { Rect((it.left*sx).toInt(),(it.top*sy).toInt(),(it.right*sx).toInt(),(it.bottom*sy).toInt()) }
-            if(combined.none { GameKnowledge.normalize(it.label)==GameKnowledge.normalize(node.label) && Rect.intersects(rect,it.bounds) })
-                combined.add(SeenText(node.label,rect))
+            combined.add(SeenText(node.label,rect))
         }
-        return visual.copy(texts=combined)
+        return reconcile(visual.copy(texts=combined))
     }
 
     private val balance=Regex("""^([^0-9:：]{1,28})[:： ]+([0-9][0-9,]*)(?:/([0-9,]+))?$""")
@@ -87,12 +107,13 @@ internal class Demonstrations(private val c:Context) {
         val account=AccountState(c,p)
         if(account.held || account.store.getLong("demonstrate",0)<System.currentTimeMillis() || event.isPassword) return
         val frame=VisionBus.latest?:return
-        if(System.currentTimeMillis()-frame.time !in 0..1800 || frame.textValues().any(AccountState::unsafe)) return
+        if(frame.conflictingCount || System.currentTimeMillis()-frame.time !in 0..1800 || frame.textValues().any(AccountState::unsafe)) return
         val candidates=(event.text.map { it.toString() }+listOfNotNull(event.contentDescription?.toString()))
             .map(GameKnowledge::normalize).filter { it.isNotBlank() && it in frame.textValues() }.distinct()
         val label=candidates.singleOrNull()?:return
         val anchor=frame.textValues().firstOrNull { it!=label && it.length in 2..60 && !it.any(Char::isDigit) }?:return
-        icon=frame.texts.singleOrNull { GameKnowledge.normalize(it.label)==label }?.let { IconMemory.teach(frame,it.bounds) }
+        val target=frame.texts.singleOrNull { !it.disputed && GameKnowledge.normalize(it.label)==label }?:return
+        icon=IconMemory.teach(frame,target.bounds)
         before=frame; press=anchor to label; source=p.packageName; next=null
     }
     fun after(game:GameProfile,frame:LiveFrame) {

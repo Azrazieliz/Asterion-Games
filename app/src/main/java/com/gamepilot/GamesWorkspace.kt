@@ -1,6 +1,7 @@
 package com.gamepilot
 
 import android.app.Activity
+import net.gamecodex.app.MainActivity as LegacyCodexActivity
 import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.BitmapFactory
@@ -423,7 +424,7 @@ class GamesWorkspace:Activity() {
     }
     private fun encyclopedia(a:AccountState) {
         if(profile.id in listOf(22,26)) button("Open legacy catalogue, artwork and personal roster") {
-            startActivity(Intent(this,net.gamecodex.app.MainActivity::class.java).putExtra("codex_account",GameCodexBridge.accountFor(profile.id)))
+            startActivity(Intent(this,LegacyCodexActivity::class.java).putExtra("codex_account",GameCodexBridge.accountFor(profile.id)))
         }
         if(profile.id == -1) button("Inspect NoWorld original operational definitions") {
             val adapter=NoWorldSource(this)
