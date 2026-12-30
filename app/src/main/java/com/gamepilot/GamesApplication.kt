@@ -10,6 +10,7 @@ class GamesApplication:Application() {
         Os.setenv("TMPDIR",cacheDir.absolutePath,true)
         GameDataVault.onStartup(this)
         if (GameDataVault.recovering) return
+        LearningScope.bindExisting(this,Profiles.all(this))
         // Recover missed routine alarms even when the process was killed before delivery.
         Profiles.all(this).filter { it.enabled }.forEach { Scheduler.schedule(this, it) }
     }

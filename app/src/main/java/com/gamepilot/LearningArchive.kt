@@ -16,7 +16,7 @@ internal class LearningArchive private constructor(
     companion object {
         const val LIMIT = 24 * 1024 * 1024
         const val QUEUE = "scheduled_jobs_v1"
-        val stores = listOf("profiles", "goal_settings_v1", "goal_ledger_v1", "mastery_policy_v2", QUEUE)
+        val stores = listOf("profiles", "goal_settings_v1", "goal_ledger_v1", "mastery_policy_v2", LearningScope.STORE, QUEUE)
 
         private fun JSONObject.text(key: String) = opt(key) as? String ?: error("Invalid $key")
         private fun JSONObject.whole(key: String, range: LongRange = 0L..Long.MAX_VALUE): Long {
@@ -102,11 +102,15 @@ internal class LearningArchive private constructor(
             }
             return data.keys().asSequence().associateWith { key ->
                 val raw=data.text(key)
+                if(name==LearningScope.STORE) {
+                    require(key.toInt()>0 && raw.isNotBlank() && LearningScope.valid(raw))
+                    return@associateWith raw
+                }
                 val value=parse(raw)
                 when(name) {
                     "profiles" -> { require(key=="game_profiles"); profiles(value as JSONArray) }
                     "goal_settings_v1" -> {
-                        require(key.toInt()>0 && value is JSONArray)
+                        require(key.substringBefore("@").toInt()>0 && LearningScope.valid(key.substringAfter("@","")) && value is JSONArray)
                         repeat(value.length()) {
                             val row=value.getJSONObject(it)
                             GoalType.valueOf(row.text("type"))
@@ -128,7 +132,9 @@ internal class LearningArchive private constructor(
             require(json.text("project")=="AsterionPilot" && json.whole("format")==1L) { "Unsupported backup format" }
             json.whole("rosterSize",1L..1000000)
             val prefs=json.getJSONObject("preferences")
-            val stores=stores.associateWith { decodeStore(it,prefs.getJSONObject(it),portable) }
+            val stores=stores.associateWith {
+                if(it==LearningScope.STORE && !prefs.has(it)) emptyMap() else decodeStore(it,prefs.getJSONObject(it),portable)
+            }
             val trajectories=json.getJSONArray("trajectories")
             val episodes=if(json.has("episodes")) json.getJSONArray("episodes") else null
             require(trajectories.length()<=25000 && (episodes?.length() ?: 0)<=15000)
@@ -136,7 +142,8 @@ internal class LearningArchive private constructor(
             repeat(trajectories.length()) { i ->
                 val row=trajectories.getJSONObject(i)
                 val game=row.whole("game",1L..1000000)
-                require(identities.add(listOf(game,row.text("goal"),row.text("scene"),row.text("action")))) {
+                require(LearningScope.valid(row.optString("namespace","")))
+                require(identities.add(listOf(game,row.optString("namespace",""),row.text("goal"),row.text("scene"),row.text("action")))) {
                     "Duplicate trajectory at $i"
                 }
                 row.text("label")
@@ -147,6 +154,7 @@ internal class LearningArchive private constructor(
             }
             if (episodes!=null) repeat(episodes.length()) { i ->
                 val row=episodes.getJSONObject(i)
+                require(LearningScope.valid(row.optString("namespace","")))
                 row.whole("game",1L..1000000)
                 row.whole("at")
                 listOf("goal","phase","scene","action","labels","details").forEach { row.text(it) }

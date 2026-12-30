@@ -29,7 +29,7 @@ object FailureRecoveryLab {
     }
     private fun pref(ctx: Context) = ctx.getSharedPreferences(STORE, 0)
     fun read(ctx: Context, gameId: Int): Case? {
-        val raw = pref(ctx).getString(gameId.toString(), null) ?: return null
+        val raw = pref(ctx).getString(LearningScope.key(ctx,gameId), null) ?: return null
         return try {
             val o = JSONObject(raw)
             Case(gameId, o.getString("cause"), o.getInt("count"),
@@ -43,7 +43,7 @@ object FailureRecoveryLab {
         val json = JSONObject().put("cause", item.cause)
             .put("count", item.occurrences).put("first", item.firstAt)
             .put("latest", item.latestAt).put("scene", item.scene)
-        pref(ctx).edit().putString(gameId.toString(), json.toString()).commit()
+        pref(ctx).edit().putString(LearningScope.key(ctx,gameId), json.toString()).commit()
         if (item.requiresReview) Events.record(ctx,
             "GAME $gameId HELD: ${item.cause}, repeated ${item.occurrences}x; user review required")
         return item
@@ -52,7 +52,7 @@ object FailureRecoveryLab {
         read(ctx, gameId)?.requiresReview == true
 
     @Synchronized fun clear(ctx: Context, gameId: Int) {
-        pref(ctx).edit().remove(gameId.toString()).commit()
+        pref(ctx).edit().remove(LearningScope.key(ctx,gameId)).commit()
     }
     fun description(ctx: Context, gameId: Int): String {
         val case = read(ctx, gameId) ?: return "No recorded repeated failure"

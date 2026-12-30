@@ -22,11 +22,12 @@ class ExperienceGraph(context: Context) : AutoCloseable {
         val changes: Int,
         val verified: Int
     )
-    private val dbHelper = object : SQLiteOpenHelper(context, "pilot_experience_v1.db", null, 1) {
+    private val dbHelper = object : SQLiteOpenHelper(context.applicationContext, "pilot_experience_v1.db", null, 2) {
         override fun onCreate(db: SQLiteDatabase) {
             db.execSQL("""
                 CREATE TABLE IF NOT EXISTS trajectory (
                     game INTEGER NOT NULL,
+                    namespace TEXT NOT NULL DEFAULT '',
                     goal TEXT NOT NULL,
                     scene TEXT NOT NULL,
                     action TEXT NOT NULL,
@@ -38,18 +39,26 @@ class ExperienceGraph(context: Context) : AutoCloseable {
                     changes INTEGER NOT NULL,
                     verified INTEGER NOT NULL,
                     updatedAt INTEGER NOT NULL,
-                    PRIMARY KEY(game, goal, scene, action)
+                    PRIMARY KEY(game, namespace, goal, scene, action)
                 )
             """.trimIndent())
-            db.execSQL("CREATE INDEX trajectory_to ON trajectory(game, goal, destination)")
+            db.execSQL("CREATE INDEX trajectory_to_v2 ON trajectory(game, namespace, goal, destination)")
         }
-        override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {}
+        override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+            check(oldVersion==1 && newVersion==2)
+            // SQLiteOpenHelper wraps all DDL and the copy in one transaction.
+            db.execSQL("ALTER TABLE trajectory RENAME TO trajectory_v1")
+            onCreate(db)
+            val columns="game,goal,scene,action,label,x,y,destination,attempts,changes,verified,updatedAt"
+            db.execSQL("INSERT INTO trajectory ($columns) SELECT $columns FROM trajectory_v1")
+            db.execSQL("DROP TABLE trajectory_v1")
+        }
     }
-    private fun row(db: SQLiteDatabase, game: Int, goal: String, scene: String, action: String): Edge? {
+    private fun row(db: SQLiteDatabase, game: Int, namespace:String, goal: String, scene: String, action: String): Edge? {
         db.query("trajectory",
             arrayOf("label", "x", "y", "destination", "attempts", "changes", "verified"),
-            "game=? AND goal=? AND scene=? AND action=?",
-            arrayOf(game.toString(), goal, scene, action), null, null, null, "1"
+            "game=? AND namespace=? AND goal=? AND scene=? AND action=?",
+            arrayOf(game.toString(), namespace, goal, scene, action), null, null, null, "1"
         ).use { cursor ->
             if (!cursor.moveToFirst()) return null
             return Edge(action, cursor.getString(0), cursor.getFloat(1), cursor.getFloat(2),
@@ -61,9 +70,11 @@ class ExperienceGraph(context: Context) : AutoCloseable {
         val tap = choice.action as? GameAction.Tap ?: return
         try {
             val db = dbHelper.writableDatabase
-            val previous = row(db, game.id, choice.goal.id, before.sceneKey(), choice.key)
+            val namespace=LearningScope.of(dbHelperContext,game)
+            val previous = row(db, game.id, namespace, choice.goal.id, before.sceneKey(), choice.key)
             val values = ContentValues().apply {
                 put("game", game.id)
+                put("namespace",namespace)
                 put("goal", choice.goal.id)
                 put("scene", before.sceneKey())
                 put("action", choice.key)
@@ -85,8 +96,8 @@ class ExperienceGraph(context: Context) : AutoCloseable {
     @Synchronized fun verified(gameId: Int, goal: GameGoal, scene: String, action: String) {
         try {
             dbHelper.writableDatabase.execSQL(
-                "UPDATE trajectory SET verified=verified+1 WHERE game=? AND goal=? AND scene=? AND action=?",
-                arrayOf(gameId.toString(), goal.id, scene, action)
+                "UPDATE trajectory SET verified=verified+1 WHERE game=? AND namespace=? AND goal=? AND scene=? AND action=?",
+                arrayOf(gameId.toString(), LearningScope.of(dbHelperContext,gameId), goal.id, scene, action)
             )
         } catch (error: Exception) {
             Events.record(dbHelperContext, "Trajectory verification error: ${error.javaClass.simpleName}")
@@ -103,7 +114,7 @@ class ExperienceGraph(context: Context) : AutoCloseable {
             db.query("trajectory",
                 arrayOf("scene", "action", "label", "x", "y", "destination",
                     "attempts", "changes", "verified"),
-                "game=? AND goal=?", arrayOf(game.id.toString(), goal.id),
+                "game=? AND namespace=? AND goal=?", arrayOf(game.id.toString(), LearningScope.of(dbHelperContext,game), goal.id),
                 null, null, "updatedAt DESC", "25001"
             ).use { cursor ->
                 while (cursor.moveToNext()) {
@@ -136,7 +147,7 @@ class ExperienceGraph(context: Context) : AutoCloseable {
         val db = dbHelper.readableDatabase
         db.query("trajectory", null, null, null, null, null, "updatedAt DESC", "25001")
             .use { cursor ->
-                val columns = arrayOf("game", "goal", "scene", "action", "label",
+                val columns = arrayOf("game", "namespace", "goal", "scene", "action", "label",
                     "x", "y", "destination", "attempts", "changes", "verified", "updatedAt")
                 while (cursor.moveToNext()) {
                     val row = org.json.JSONObject()
@@ -171,6 +182,7 @@ class ExperienceGraph(context: Context) : AutoCloseable {
                 }
                 val values = ContentValues().apply {
                     put("game", game)
+                    put("namespace",row.optString("namespace",""))
                     put("goal", row.getString("goal"))
                     put("scene", row.getString("scene"))
                     put("action", row.getString("action"))

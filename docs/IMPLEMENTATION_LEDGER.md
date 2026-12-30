@@ -33,6 +33,8 @@ Work only on `work/games-native-implementation-20261213`. Fetch this ref before 
 
 - A game can have named profiles for distinct player IDs on one installation. Schedules, account stores, route history and pending jobs use separate profile IDs. Edition books and title safety checks follow the original game. Additional profiles start without macros, schedules or legacy personal rosters. Shared input requires two repeated live ID observations and fails closed on missing, conflicting or duplicate selectors. New links use Android Keystore. 88 JVM tests passed including generated and conflicting profile cases. Same-UID accounts on different servers and automatic sign-in changes are not supported. Migration of older unscoped learning across installation changes remains open.
 
+- Migration v2 preserves the original rows in both SQLite databases. Goals, failures, policy weights and route queries now distinguish subsequent package and edition assignments, with original records available on return. The offline Gradle build passed 90 JVM tests and compiled five additional Android instrumentation cases. The software emulator restarted its Android system process during first boot, so no Android test pass is claimed.
+
 ## Open work and continuation
 
 1. Verify native invocation, sensors, power management and authorized gestures on Android. Compare signer fingerprints before any future upgrade.

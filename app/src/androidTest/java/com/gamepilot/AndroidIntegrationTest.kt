@@ -105,4 +105,60 @@ class AndroidIntegrationTest {
         val disputed=tree.copy(texts=listOf(SeenText("Cost 15",Rect(10,10,90,48))))
         assertTrue(LiveUnderstanding.fuse(visual,disputed)!!.conflictingCount)
     }
+    @Test fun v1DatabasesUpgradeWithoutLeakingRoutesOrCreditingAnotherInstallation() {
+        val game=GameProfile(930,"Original","org.example.game",6,30,false,emptyList())
+        Profiles.save(context,listOf(game))
+        val goal=GameGoal(GoalType.REWARDS)
+        val f=LiveFrame(System.currentTimeMillis(),100,100,IntArray(96),listOf(SeenText("mail",Rect(10,10,40,40))))
+        fun old(name:String,sql:String,insert:String,values:Array<out Any>) {
+            context.openOrCreateDatabase(name,0,null,null).use { db ->
+                db.execSQL(sql)
+                db.execSQL(insert,values)
+                db.version=1
+            }
+        }
+        old("pilot_experience_v1.db","CREATE TABLE trajectory(game INTEGER,goal TEXT,scene TEXT,action TEXT,label TEXT,x REAL,y REAL,destination TEXT,attempts INTEGER,changes INTEGER,verified INTEGER,updatedAt INTEGER,PRIMARY KEY(game,goal,scene,action))",
+            "INSERT INTO trajectory VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+            arrayOf(game.id,goal.id,f.sceneKey(),"mail-action","mail",0.25,0.25,"inbox",3,2,1,100))
+        old("pilot_episodes_v1.db","CREATE TABLE episode(id INTEGER PRIMARY KEY AUTOINCREMENT,at INTEGER,game INTEGER,goal TEXT,phase TEXT,scene TEXT,action TEXT,labels TEXT,details TEXT)",
+            "INSERT INTO episode VALUES(?,?,?,?,?,?,?,?,?)",arrayOf(1,100,game.id,goal.id,"earlier",f.sceneKey(),"mail","mail","legacy"))
+        val ledger=GoalLedger(context)
+        ledger.write(game.id,goal,GoalProgress(GoalStatus.VERIFIED,1))
+        val replacement=game.copy(packageName="org.example.another")
+        ExperienceGraph(context).use { graph ->
+            val oldRows=graph.exportJson()
+            assertEquals(1,oldRows.length())
+            assertEquals("",oldRows.getJSONObject(0).getString("namespace"))
+            Profiles.save(context,listOf(replacement))
+            assertNull(graph.recommend(replacement,goal,f.sceneKey()))
+            assertEquals(0,ledger.read(game.id,goal).verifiedRuns)
+            EpisodeJournal(context).use { assertFalse(it.recent(game.id).contains("legacy")) }
+            graph.observe(replacement,Brain.Choice(GameAction.Tap(.25f,.25f),"mail-action",f.sceneKey(),goal,"mail"),f,f,true)
+            assertEquals(2,graph.exportJson().length())
+            Profiles.save(context,listOf(game))
+            assertEquals(1,ledger.read(game.id,goal).verifiedRuns)
+            EpisodeJournal(context).use { assertTrue(it.recent(game.id).contains("legacy")) }
+        }
+    }
+
+    @Test fun sharedInstallationRequiresRepeatedLiveIdentityAndRevokesItOnConflict() {
+        val base=GameProfile(934,"Two players","org.example.shared",6,0,false,emptyList())
+        Profiles.save(context,listOf(base))
+        GameAccounts.enroll(context,base,"UID-A1",null,"","Unknown")
+        val second=GameAccounts.enroll(context,base,"UID-B2","Secondary","World 1","Unknown")
+        assertTrue(GameAccounts.routable(context,second))
+        assertNotEquals(AccountState(context,base).scope,AccountState(context,second).scope)
+        val now=System.currentTimeMillis()
+        fun frame(player:String,time:Long) = LiveFrame(time,100,100,IntArray(96),
+            listOf(SeenText("Player ID: $player",Rect(1,5,80,40))))
+        assertEquals(GameAccounts.Gate.WAIT,GameAccounts.observe(context,second,frame("UID-B2",now-1600)))
+        assertEquals(GameAccounts.Gate.READY,GameAccounts.observe(context,second,frame("UID-B2",now-400)))
+        assertFalse(GameAccounts.ready(context,base))
+        assertTrue(GameAccounts.ready(context,second))
+        assertEquals(GameAccounts.Gate.MISMATCH,GameAccounts.observe(context,second,frame("UID-A1",now)))
+        assertFalse(GameAccounts.ready(context,second))
+        assertFalse(GameAccounts.ready(context,base))
+        assertFalse(ScheduledJobs.identity(context,base)==ScheduledJobs.identity(context,second))
+        GameAccounts.foregroundChanged()
+    }
 }

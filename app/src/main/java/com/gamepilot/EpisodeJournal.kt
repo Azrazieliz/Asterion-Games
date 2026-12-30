@@ -16,18 +16,22 @@ import org.json.JSONObject
 class EpisodeJournal(context: Context) : AutoCloseable {
     override fun close() = helper.close()
     private val app = context.applicationContext
-    private val helper = object : SQLiteOpenHelper(app, "pilot_episodes_v1.db", null, 1) {
+    private val helper = object : SQLiteOpenHelper(app, "pilot_episodes_v1.db", null, 2) {
         override fun onCreate(db: SQLiteDatabase) {
             db.execSQL(
                 "CREATE TABLE episode (" +
                 "id INTEGER PRIMARY KEY AUTOINCREMENT," +
-                "at INTEGER NOT NULL, game INTEGER NOT NULL, goal TEXT NOT NULL," +
+                "at INTEGER NOT NULL, game INTEGER NOT NULL, namespace TEXT NOT NULL DEFAULT '', goal TEXT NOT NULL," +
                 "phase TEXT NOT NULL, scene TEXT NOT NULL, action TEXT NOT NULL," +
                 "labels TEXT NOT NULL, details TEXT NOT NULL)"
             )
-            db.execSQL("CREATE INDEX episode_game_time ON episode(game,at DESC)")
+            db.execSQL("CREATE INDEX episode_scope_time ON episode(game,namespace,id DESC)")
         }
-        override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {}
+        override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+            check(oldVersion==1 && newVersion==2)
+            db.execSQL("ALTER TABLE episode ADD COLUMN namespace TEXT NOT NULL DEFAULT ''")
+            db.execSQL("CREATE INDEX episode_scope_time ON episode(game,namespace,id DESC)")
+        }
     }
     @Synchronized fun record(
         gameId: Int, goal: String, phase: String, frame: LiveFrame?,
@@ -38,6 +42,7 @@ class EpisodeJournal(context: Context) : AutoCloseable {
             val row = ContentValues().apply {
                 put("at", System.currentTimeMillis())
                 put("game", gameId)
+                put("namespace", LearningScope.of(app,gameId))
                 put("goal", goal.take(50))
                 put("phase", phase.take(32))
                 put("scene", frame?.sceneKey()?.take(220) ?: "")
@@ -57,7 +62,7 @@ class EpisodeJournal(context: Context) : AutoCloseable {
         try {
             helper.readableDatabase.query(
                 "episode", arrayOf("at", "goal", "phase", "action", "details"),
-                "game=?", arrayOf(gameId.toString()), null, null,
+                "game=? AND namespace=?", arrayOf(gameId.toString(),LearningScope.of(app,gameId)), null, null,
                 "id DESC", limit.coerceIn(1, 100).toString()
             ).use { cursor ->
                 while (cursor.moveToNext()) {
@@ -72,7 +77,7 @@ class EpisodeJournal(context: Context) : AutoCloseable {
         val result = JSONArray()
         helper.readableDatabase.query(
             "episode", arrayOf("at", "game", "goal", "phase", "scene",
-                "action", "labels", "details"),
+                "action", "labels", "details", "namespace"),
             null, null, null, null, "id DESC", "15000"
         ).use { cursor ->
             while (cursor.moveToNext()) {
@@ -83,7 +88,7 @@ class EpisodeJournal(context: Context) : AutoCloseable {
                     .put("scene", cursor.getString(4))
                     .put("action", cursor.getString(5))
                     .put("labels", cursor.getString(6))
-                    .put("details", cursor.getString(7)))
+                    .put("details", cursor.getString(7)).put("namespace",cursor.getString(8)))
             }
         }
         return result
@@ -102,6 +107,7 @@ class EpisodeJournal(context: Context) : AutoCloseable {
                 val values = ContentValues().apply {
                     put("at", row.getLong("at"))
                     put("game", game)
+                    put("namespace",row.optString("namespace",""))
                     put("goal", row.getString("goal"))
                     put("phase", row.getString("phase"))
                     put("scene", row.getString("scene"))

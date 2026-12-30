@@ -51,11 +51,16 @@ sealed class GameAction {
 
 object Profiles {
     private const val KEY = "game_profiles"
+    private val initial by lazy { defaults() }
+    // Several live safety checks can read the same profile collection within
+    // one observation. Invalidate by the complete persisted representation.
+    @Volatile private var decoded: Pair<String,List<GameProfile>>?=null
     fun defaults() = GameRoster.titles.mapIndexed { index, name ->
         GameProfile(index + 1, name, "", 6, 0, false, emptyList())
     }
     fun all(context: Context): List<GameProfile> {
-        val raw = context.getSharedPreferences("profiles", 0).getString(KEY, null) ?: return defaults()
+        val raw = context.getSharedPreferences("profiles", 0).getString(KEY, null) ?: return initial
+        decoded?.takeIf { it.first==raw }?.let { return it.second }
         return try {
             val array = JSONArray(raw)
             val saved = (0 until array.length()).map { i ->
@@ -78,9 +83,11 @@ object Profiles {
                         resetMinute = 0, weekStart = 1, daysMask = ServerCalendar.EVERY_DAY)
                 }
             }
-            val known = defaults().map { default -> saved.find { it.id == default.id } ?: default }
-            known + saved.filter { it.id > defaults().size }.sortedBy { it.id }
-        } catch (_: Exception) { defaults() }
+            val known = initial.map { default -> saved.find { it.id == default.id } ?: default }
+            val combined=known + saved.filter { it.id > initial.size }.sortedBy { it.id }
+            AccountProfiles.validate(combined)
+            combined.also { decoded=raw to it }
+        } catch (_: Exception) { initial }
     }
     /** One-time upgrade from the old default; later explicit user changes are preserved. */
     fun migrateGame26NoFixedTimeout(context: Context) {
@@ -97,6 +104,7 @@ object Profiles {
         val all = JSONArray()
         check(!GameDataVault.recovering) { "Finish learning recovery first" }
         AccountProfiles.validate(profiles)
+        LearningScope.bindExisting(context,Profiles.all(context))
         profiles.sortedBy { it.id }.forEach { p ->
             val o = JSONObject().put("id", p.id).put("title", p.title).put("package", p.packageName)
                 .put("hour", p.hour).put("minute", p.minute).put("enabled", p.enabled)

@@ -29,7 +29,7 @@ object GoalSettings {
     fun defaults() = types.map { GameGoal(it,enabled=it!=GoalType.FARMING) }
     fun get(context: Context, gameId: Int): List<GameGoal> {
         val raw = context.getSharedPreferences("goal_settings_v1", 0)
-            .getString(gameId.toString(), null) ?: return defaults()
+            .getString(LearningScope.key(context,gameId), null) ?: return defaults()
         return try {
             val list = JSONArray(raw)
             val parsed = (0 until list.length()).map { i ->
@@ -55,7 +55,7 @@ object GoalSettings {
                 .put("cues", JSONArray(goal.customCues)))
         }
         context.getSharedPreferences("goal_settings_v1", 0).edit()
-            .putString(gameId.toString(), arr.toString()).apply()
+            .putString(LearningScope.key(context,gameId), arr.toString()).apply()
     }
 }
 
@@ -88,7 +88,7 @@ class GoalLedger(private val context: Context) {
         val game = requireNotNull(Profiles.all(context).firstOrNull { it.id == gameId })
         return game.calendar.day(Instant.now()).toString()
     }
-    private fun key(gameId: Int, goal: GameGoal): String = "$gameId:${dateKey(gameId)}:${goal.id}"
+    private fun key(gameId: Int, goal: GameGoal): String = "${LearningScope.key(context,gameId)}:${dateKey(gameId)}:${goal.id}"
     fun read(gameId: Int, goal: GameGoal): GoalProgress {
         val raw = prefs.getString(key(gameId, goal), null) ?: return GoalProgress()
         return try {

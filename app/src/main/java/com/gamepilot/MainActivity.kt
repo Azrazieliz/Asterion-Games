@@ -395,7 +395,7 @@ class MainActivity : Activity() {
             addView(label(FailureRecoveryLab.description(this@MainActivity,p.id),12f,muted))
             addView(verticalSpace(6))
             addView(action("Recent gameplay"){dialog("Gameplay history",
-                EpisodeJournal(this@MainActivity).recent(p.id))})
+                EpisodeJournal(this@MainActivity).use { it.recent(p.id) })})
             addView(verticalSpace(6))
             addView(action("Strategy evidence"){dialog("Measured performance",
                 StrategyExperiment.report(this@MainActivity,p))})

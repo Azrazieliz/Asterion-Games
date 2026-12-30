@@ -50,7 +50,8 @@ object VisionBus {
  * Per-game contextual bandit with persistent evidence and explicit result verification.
  * Scene changes are small training signals only, never proof of task completion.
  */
-class Brain(private val context: Context) {
+class Brain(private val context: Context): AutoCloseable {
+    override fun close() { journal.close(); graph.close() }
     data class Choice(
         val action: GameAction,
         val key: String,
@@ -83,7 +84,7 @@ class Brain(private val context: Context) {
         currentAttempts.clear()
         totalByScene.clear()
     }
-    private fun fingerprint(game: Int, goal: GameGoal, scene: String, label: String): String =
+    private fun fingerprint(game: String, goal: GameGoal, scene: String, label: String): String =
         "$game:${goal.id}:${scene.hashCode()}:${label.hashCode()}"
     private fun get(key: String): JSONObject =
         try { JSONObject(prefs.getString(key, "{}") ?: "{}") } catch (_: Exception) { JSONObject() }
@@ -140,6 +141,7 @@ class Brain(private val context: Context) {
     }
 
     fun choose(game: GameProfile, frame: LiveFrame): Choice? {
+        val memoryId=LearningScope.key(context,game.id)
         if (pending != null) return null
         if (game.gameId == AttackOnTimeVideoProfile.GAME_ID) {
             val screen = AttackOnTimeVideoProfile.identify(frame.textValues())
@@ -162,7 +164,7 @@ class Brain(private val context: Context) {
                 }
                 if (goal != null && ownMines != null && frame.width > 0 && frame.height > 0) {
                     val scene = frame.sceneKey()
-                    val key = fingerprint(game.id, goal, scene, "inspect-own-mines")
+                    val key = fingerprint(memoryId, goal, scene, "inspect-own-mines")
                     if ((currentAttempts[key] ?: 0) < 1) {
                         val x = ownMines.bounds.centerX().toFloat() / frame.width
                         val y = ownMines.bounds.centerY().toFloat() / frame.height
@@ -234,7 +236,7 @@ class Brain(private val context: Context) {
                 if (x !in 0f..1f || y !in 0f..1f) return@forEach
                 if(Movement.latest?.moving(seen.bounds,frame)==true) return@forEach
                 val label = "ocr:$word"
-                val key = fingerprint(game.id, goal, scene, label)
+                val key = fingerprint(memoryId, goal, scene, label)
                 val attempts = currentAttempts[key] ?: 0
                 if (attempts >= 2) return@forEach
                 all.add(Candidate(Choice(GameAction.Tap(x, y), key, scene, goal, label),
@@ -274,7 +276,7 @@ class Brain(private val context: Context) {
                 else game.actions.filterIsInstance<GameAction.Tap>()
             scriptedCandidates.forEachIndexed { index, tap ->
                 val label = "configured:$index"
-                val key = fingerprint(game.id, goal, scene, label)
+                val key = fingerprint(memoryId, goal, scene, label)
                 val attempts = currentAttempts[key] ?: 0
                 if (attempts < 2) all.add(Candidate(Choice(tap, key, scene, goal, label),
                     priority + recordedScore(key) - attempts * 2.0))

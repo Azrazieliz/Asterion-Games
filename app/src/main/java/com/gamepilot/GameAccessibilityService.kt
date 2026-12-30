@@ -51,6 +51,7 @@ class GameAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         GameAccounts.foregroundChanged()
         instance = this
+        if (::brain.isInitialized) brain.close()
         brain = Brain(this)
         if (!GameDataVault.recovering) Profiles.migrateGame26NoFixedTimeout(this)
         Events.record(this, "Accessibility controller connected")
@@ -104,7 +105,12 @@ class GameAccessibilityService : AccessibilityService() {
         }
     }
     override fun onInterrupt() { stopAll() }
-    override fun onDestroy() { stopAll(); instance = null; super.onDestroy() }
+    override fun onDestroy() {
+        stopAll()
+        if (::brain.isInitialized) brain.close()
+        if (instance===this) instance=null
+        super.onDestroy()
+    }
 
     fun interruptGame(gameId:Int) {
         queue.removeAll { it.id==gameId }
@@ -475,10 +481,10 @@ class GameAccessibilityService : AccessibilityService() {
                     dispatch(GameAction.Tap(inspect.x,inspect.y)) { worked ->
                         isDispatching = false
                         if (id != generation) return@dispatch
-                        EpisodeJournal(this).record(p.id, "exploration",
+                        EpisodeJournal(this).use { it.record(p.id, "exploration",
                             if(worked) "READ_ONLY_INSPECTION" else "INSPECTION_FAILED",
                             frame, inspect.label,
-                            "Read-only UI exploration only; no completion assumed")
+                            "Read-only inspection. No completion assumed.") }
                         main.postDelayed({ adapt(p,id) }, 1200)
                     }
                     return

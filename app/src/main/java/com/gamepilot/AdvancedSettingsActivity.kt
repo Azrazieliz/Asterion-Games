@@ -197,7 +197,7 @@ class AdvancedSettingsActivity : Activity() {
                 setOnClickListener {
                     AlertDialog.Builder(this@AdvancedSettingsActivity)
                         .setTitle(p.title + " — learning trace")
-                        .setMessage(EpisodeJournal(this@AdvancedSettingsActivity).recent(p.id, 30))
+                        .setMessage(EpisodeJournal(this@AdvancedSettingsActivity).use { it.recent(p.id, 30) })
                         .setPositiveButton("Close", null).show()
                 }
             })
