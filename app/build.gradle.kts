@@ -21,6 +21,7 @@ android {
         }
         minSdk = 29
         targetSdk = 35
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         versionCode = 12
         versionName = "0.5.0-native"
     }
@@ -34,6 +35,8 @@ dependencies {
     implementation("com.google.mlkit:text-recognition-japanese:16.0.1")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20250517")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
 }
 
 val kernelDir = layout.buildDirectory.dir("generated/asterion")

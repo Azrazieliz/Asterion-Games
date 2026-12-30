@@ -29,6 +29,8 @@ Work only on `work/games-native-implementation-20261213`. Fetch this ref before 
 
 - Multilingual OCR and accessibility evidence are aligned spatially. Ambiguous targets are withheld, conflicting numeric readings suspend adaptation and generation checks discard delayed OCR after a foreground change or resize. 79 tests passed across 15 Gradle JVM suites, including repeated inventory grids and clipped controls. No device input or deployment performed.
 
+- Learning backup flows now validate all records before writing, encrypt portable files with PBKDF2/AES-GCM, accept legacy imports and quarantine restored jobs. A Keystore-encrypted undo log recovers both SQLite stores and preferences. Android work runs off the UI thread. The 84-test JVM run includes wrong-key and damage detection and faults after each logical store write, including a second interruption during recovery. The Android instrumentation APK compiled. On-device journal and native execution still need verification. The learning archive does not yet include all Codex or personal data.
+
 ## Open work and continuation
 
 1. Verify native invocation, sensors, power management and authorized gestures on Android. Compare signer fingerprints before any future upgrade.

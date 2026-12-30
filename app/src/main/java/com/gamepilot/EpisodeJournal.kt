@@ -13,7 +13,8 @@ import org.json.JSONObject
  * A trace contains observed decisions, results and validation failures,
  * enabling real-world competence evaluation from future device sessions.
  */
-class EpisodeJournal(context: Context) {
+class EpisodeJournal(context: Context) : AutoCloseable {
+    override fun close() = helper.close()
     private val app = context.applicationContext
     private val helper = object : SQLiteOpenHelper(app, "pilot_episodes_v1.db", null, 1) {
         override fun onCreate(db: SQLiteDatabase) {
@@ -69,24 +70,22 @@ class EpisodeJournal(context: Context) {
     }
     @Synchronized fun exportJson(): JSONArray {
         val result = JSONArray()
-        try {
-            helper.readableDatabase.query(
-                "episode", arrayOf("at", "game", "goal", "phase", "scene",
-                    "action", "labels", "details"),
-                null, null, null, null, "id DESC", "15000"
-            ).use { cursor ->
-                while (cursor.moveToNext()) {
-                    result.put(JSONObject().put("at", cursor.getLong(0))
-                        .put("game", cursor.getInt(1))
-                        .put("goal", cursor.getString(2))
-                        .put("phase", cursor.getString(3))
-                        .put("scene", cursor.getString(4))
-                        .put("action", cursor.getString(5))
-                        .put("labels", cursor.getString(6))
-                        .put("details", cursor.getString(7)))
-                }
+        helper.readableDatabase.query(
+            "episode", arrayOf("at", "game", "goal", "phase", "scene",
+                "action", "labels", "details"),
+            null, null, null, null, "id DESC", "15000"
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                result.put(JSONObject().put("at", cursor.getLong(0))
+                    .put("game", cursor.getInt(1))
+                    .put("goal", cursor.getString(2))
+                    .put("phase", cursor.getString(3))
+                    .put("scene", cursor.getString(4))
+                    .put("action", cursor.getString(5))
+                    .put("labels", cursor.getString(6))
+                    .put("details", cursor.getString(7)))
             }
-        } catch (_: Exception) {}
+        }
         return result
     }
     @Synchronized fun importJson(records: JSONArray) {
@@ -95,19 +94,20 @@ class EpisodeJournal(context: Context) {
         db.beginTransaction()
         try {
             db.delete("episode", null, null)
-            for (i in 0 until records.length()) {
+            // The portable journal is newest-first. Insert oldest first to preserve display order.
+            for (i in records.length()-1 downTo 0) {
                 val row = records.getJSONObject(i)
                 val game = row.getInt("game")
                 require(game in 1..1000000)
                 val values = ContentValues().apply {
                     put("at", row.getLong("at"))
                     put("game", game)
-                    put("goal", row.getString("goal").take(50))
-                    put("phase", row.getString("phase").take(32))
-                    put("scene", row.getString("scene").take(220))
-                    put("action", row.getString("action").take(130))
-                    put("labels", row.getString("labels").take(450))
-                    put("details", row.getString("details").take(300))
+                    put("goal", row.getString("goal"))
+                    put("phase", row.getString("phase"))
+                    put("scene", row.getString("scene"))
+                    put("action", row.getString("action"))
+                    put("labels", row.getString("labels"))
+                    put("details", row.getString("details"))
                 }
                 db.insertOrThrow("episode", null, values)
             }

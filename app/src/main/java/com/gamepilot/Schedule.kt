@@ -17,6 +17,7 @@ object Scheduler {
     /** Also used on boot, clock changes and process restart. The stored occurrence
      * is advanced only after a due routine has entered the durable job queue. */
     @Synchronized fun schedule(context: Context, p: GameProfile) {
+        if (GameDataVault.recovering) return
         val prefs = alarms(context)
         val now = System.currentTimeMillis()
         val key = identity(p)

@@ -10,7 +10,8 @@ import android.database.sqlite.SQLiteOpenHelper
  * transitions, not as screenshots. Only paths with actual verified goal evidence
  * are eligible for autonomous replay without fresh text candidates.
  */
-class ExperienceGraph(context: Context) {
+class ExperienceGraph(context: Context) : AutoCloseable {
+    override fun close() = dbHelper.close()
     data class Edge(
         val actionKey: String,
         val label: String,
@@ -103,7 +104,7 @@ class ExperienceGraph(context: Context) {
                 arrayOf("scene", "action", "label", "x", "y", "destination",
                     "attempts", "changes", "verified"),
                 "game=? AND goal=?", arrayOf(game.id.toString(), goal.id),
-                null, null, "updatedAt DESC", "25000"
+                null, null, "updatedAt DESC", "25001"
             ).use { cursor ->
                 while (cursor.moveToNext()) {
                     val state = cursor.getString(0)
@@ -133,7 +134,7 @@ class ExperienceGraph(context: Context) {
     @Synchronized fun exportJson(): org.json.JSONArray {
         val all = org.json.JSONArray()
         val db = dbHelper.readableDatabase
-        db.query("trajectory", null, null, null, null, null, "updatedAt DESC", "25000")
+        db.query("trajectory", null, null, null, null, null, "updatedAt DESC", "25001")
             .use { cursor ->
                 val columns = arrayOf("game", "goal", "scene", "action", "label",
                     "x", "y", "destination", "attempts", "changes", "verified", "updatedAt")
@@ -151,6 +152,7 @@ class ExperienceGraph(context: Context) {
                     all.put(row)
                 }
             }
+        require(all.length()<=25000) { "More than 25,000 trajectories. A partial backup would lose data." }
         return all
     }
     @Synchronized fun importJson(records: org.json.JSONArray) {
@@ -169,16 +171,16 @@ class ExperienceGraph(context: Context) {
                 }
                 val values = ContentValues().apply {
                     put("game", game)
-                    put("goal", row.getString("goal").take(32))
-                    put("scene", row.getString("scene").take(300))
-                    put("action", row.getString("action").take(150))
-                    put("label", row.getString("label").take(150))
+                    put("goal", row.getString("goal"))
+                    put("scene", row.getString("scene"))
+                    put("action", row.getString("action"))
+                    put("label", row.getString("label"))
                     put("x", x)
                     put("y", y)
-                    put("destination", row.getString("destination").take(300))
-                    put("attempts", row.getInt("attempts").coerceIn(0, 1000000))
-                    put("changes", row.getInt("changes").coerceIn(0, 1000000))
-                    put("verified", row.getInt("verified").coerceIn(0, 1000000))
+                    put("destination", row.getString("destination"))
+                    put("attempts", row.getInt("attempts"))
+                    put("changes", row.getInt("changes"))
+                    put("verified", row.getInt("verified"))
                     put("updatedAt", row.optLong("updatedAt", 0L))
                 }
                 db.insertOrThrow("trajectory", null, values)

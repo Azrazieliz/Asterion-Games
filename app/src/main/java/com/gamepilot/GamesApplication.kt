@@ -8,6 +8,8 @@ class GamesApplication:Application() {
         super.onCreate()
         // The native compiler and experimental solver allocate private transient packages.
         Os.setenv("TMPDIR",cacheDir.absolutePath,true)
+        GameDataVault.onStartup(this)
+        if (GameDataVault.recovering) return
         // Recover missed routine alarms even when the process was killed before delivery.
         Profiles.all(this).filter { it.enabled }.forEach { Scheduler.schedule(this, it) }
     }

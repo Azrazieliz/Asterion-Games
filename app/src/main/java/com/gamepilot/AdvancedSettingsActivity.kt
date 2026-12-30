@@ -1,7 +1,6 @@
 package com.gamepilot
 
 import android.Manifest
-import java.io.ByteArrayOutputStream
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
@@ -15,8 +14,7 @@ import android.widget.*
 class AdvancedSettingsActivity : Activity() {
     private lateinit var container: LinearLayout
     private val projectionRequest = 101
-    private val exportRequest = 102
-    private val importRequest = 103
+    private val backups by lazy { BackupFlow(this,::render) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -29,6 +27,7 @@ class AdvancedSettingsActivity : Activity() {
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 30)
         }
+        if (GameDataVault.recovering) { render(); return }
         Profiles.migrateGame26NoFixedTimeout(this)
         InstalledGames.autoLink(this)
         render()
@@ -44,8 +43,13 @@ class AdvancedSettingsActivity : Activity() {
 
     private fun render() {
         container.removeAllViews()
-        text("Asterion Pilot", 24)
-        text("26 game profiles • live perception • direct gestures • on-device policy learning", 15)
+        text("Asterion Games", 24)
+        if (GameDataVault.recovering) {
+            text("Learning recovery in progress. Automation is paused.", 15)
+            button("Check recovery") { if (GameDataVault.recovering) backups.choose(false) else render() }
+            return
+        }
+        text("${Profiles.all(this).size} game profiles • live perception • direct gestures • on-device learning", 15)
         text("Accessibility: ${if (GameAccessibilityService.instance == null) "Not connected" else "Connected"} | Live frames: ${if (LiveVisionService.running) "Running" else "Off"}", 14)
         text("Android requires approving each new live display-capture session. Screen lock and background launches can block automation.", 13)
         button("1. Enable direct screen control") {
@@ -76,21 +80,8 @@ class AdvancedSettingsActivity : Activity() {
                 .setMessage(Events.history(this).take(5000).ifBlank { "No activity yet." })
                 .setPositiveButton("Close", null).show()
         }
-        button("Export profiles + learned game mastery") {
-            val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-                addCategory(Intent.CATEGORY_OPENABLE)
-                type = "application/json"
-                putExtra(Intent.EXTRA_TITLE, "AsterionPilot-learning-backup.json")
-            }
-            startActivityForResult(intent, exportRequest)
-        }
-        button("Restore saved game mastery") {
-            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                addCategory(Intent.CATEGORY_OPENABLE)
-                type = "application/json"
-            }
-            startActivityForResult(intent, importRequest)
-        }
+        button("Export encrypted learning backup") { backups.choose(true) }
+        button("Restore learning data") { backups.choose(false) }
         button("Auto-link installed games") {
             val linked = InstalledGames.autoLink(this)
             Toast.makeText(this, "$linked newly matched installed games", Toast.LENGTH_LONG).show()
@@ -445,43 +436,6 @@ class AdvancedSettingsActivity : Activity() {
             startForegroundService(intent)
         } else if (requestCode == projectionRequest) {
             Toast.makeText(this, "Live screen permission was not granted", Toast.LENGTH_LONG).show()
-        } else if (resultCode == Activity.RESULT_OK && data?.data != null && requestCode == exportRequest) {
-            try {
-                val bytes = GameDataVault.export(this)
-                contentResolver.openOutputStream(data.data!!, "w")?.use { it.write(bytes) }
-                    ?: error("Cannot write selected file")
-                Toast.makeText(this, "Exported ${bytes.size} bytes", Toast.LENGTH_LONG).show()
-            } catch (error: Exception) {
-                Toast.makeText(this, "Export failed: ${error.message}", Toast.LENGTH_LONG).show()
-            }
-        } else if (resultCode == Activity.RESULT_OK && data?.data != null && requestCode == importRequest) {
-            val uri = data.data!!
-            AlertDialog.Builder(this)
-                .setTitle("Restore profiles and learned game data?")
-                .setMessage("This replaces existing profiles, objective history and learned trajectories.")
-                .setNegativeButton("Cancel", null)
-                .setPositiveButton("Restore") { _, _ ->
-                    try {
-                        val bytes = contentResolver.openInputStream(uri)?.use { input ->
-                            val buffer = ByteArrayOutputStream()
-                            val chunk = ByteArray(32768)
-                            var total = 0
-                            while (true) {
-                                val length = input.read(chunk)
-                                if (length < 0) break
-                                total += length
-                                require(total <= 24 * 1024 * 1024) { "Backup exceeds 24 MB" }
-                                buffer.write(chunk, 0, length)
-                            }
-                            buffer.toByteArray()
-                        } ?: error("Cannot read backup")
-                        GameDataVault.restore(this, bytes)
-                        render()
-                        Toast.makeText(this, "Game learning restored", Toast.LENGTH_LONG).show()
-                    } catch (error: Exception) {
-                        Toast.makeText(this, "Restore failed: ${error.message}", Toast.LENGTH_LONG).show()
-                    }
-                }.show()
-        }
+        } else backups.result(requestCode,resultCode,data)
     }
 }

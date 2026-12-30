@@ -2,8 +2,6 @@ package com.gamepilot
 
 import android.content.Context
 import android.net.Uri
-import android.security.keystore.KeyGenParameterSpec
-import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.util.Xml
 import android.text.Html
@@ -12,37 +10,22 @@ import org.xmlpull.v1.XmlPullParser
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.URL
-import java.security.KeyStore
 import java.time.Instant
-import javax.crypto.Cipher
-import javax.crypto.KeyGenerator
-import javax.crypto.SecretKey
-import javax.crypto.spec.GCMParameterSpec
 import javax.net.ssl.HttpsURLConnection
 
 internal object XAccess {
     private const val alias="games.official.x"
-    @Synchronized private fun key():SecretKey {
-        val ks=KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        return ks.getKey(alias,null) as? SecretKey ?: KeyGenerator.getInstance("AES","AndroidKeyStore").apply {
-            init(KeyGenParameterSpec.Builder(alias,KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
-                .setBlockModes("GCM").setEncryptionPaddings("NoPadding").build())
-        }.generateKey()
-    }
     fun set(c:Context,token:String) {
         val edit=c.getSharedPreferences(alias,0).edit()
         if(token.isBlank()) { edit.clear().commit(); return }
         require(token.none { it.isWhitespace() })
-        val cipher=Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE,key())
-        check(edit.putString("credential",Base64.encodeToString(cipher.iv+cipher.doFinal(token.toByteArray()),Base64.NO_WRAP)).commit())
+        val encrypted=LocalProtection.seal(alias,token.toByteArray())
+        check(edit.putString("credential",Base64.encodeToString(encrypted,Base64.NO_WRAP)).commit())
     }
     fun bearer(c:Context):String {
         val encrypted=c.getSharedPreferences(alias,0).getString("credential",null)?:error("X authorization unavailable")
         val bytes=Base64.decode(encrypted,Base64.NO_WRAP)
-        val cipher=Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.DECRYPT_MODE,key(),GCMParameterSpec(128,bytes,0,12))
-        return String(cipher.doFinal(bytes,12,bytes.size-12))
+        return String(LocalProtection.open(alias,bytes),Charsets.UTF_8)
     }
 }
 

@@ -52,7 +52,7 @@ class GameAccessibilityService : AccessibilityService() {
         GameAccounts.foregroundChanged()
         instance = this
         brain = Brain(this)
-        Profiles.migrateGame26NoFixedTimeout(this)
+        if (!GameDataVault.recovering) Profiles.migrateGame26NoFixedTimeout(this)
         Events.record(this, "Accessibility controller connected")
         AutomationNotification.refresh(this)
         if (AutomationControl.running(this)) ScheduledJobs.recover(this).forEach(::enqueue)
@@ -61,6 +61,7 @@ class GameAccessibilityService : AccessibilityService() {
     private val demonstrations by lazy { Demonstrations(this) }
     private var accountLastScanAt = 0L
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (GameDataVault.recovering) return
         val pkg = event?.packageName?.toString()
         if(!playing && event!=null && pkg==lastWindowPackage) demonstrations.observe(event)
         if (event != null && pkg != null &&

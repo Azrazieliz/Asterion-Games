@@ -24,7 +24,6 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
-import java.io.ByteArrayOutputStream
 
 /**
  * Unified single-app home. Full existing Codex runs as an embedded activity,
@@ -39,8 +38,7 @@ class MainActivity : Activity() {
     private val accent = Color.rgb(94, 164, 238)
     private val outline = Color.rgb(50, 64, 84)
     private val projectionRequest = 101
-    private val exportRequest = 102
-    private val importRequest = 103
+    private val backups by lazy { BackupFlow(this,::render) }
     private var tab = Tab.GAMES
     private var selectedGameId: Int? = null
     private var newsLoading = false
@@ -95,8 +93,10 @@ class MainActivity : Activity() {
         window.statusBarColor = dark
         window.navigationBarColor = dark
         window.decorView.systemUiVisibility = 0
-        Profiles.migrateGame26NoFixedTimeout(this)
-        InstalledGames.autoLink(this)
+        if (!GameDataVault.recovering) {
+            Profiles.migrateGame26NoFixedTimeout(this)
+            InstalledGames.autoLink(this)
+        }
         AutomationNotification.refresh(this)
         ImportantGameNews.schedule(this)
         if (Build.VERSION.SDK_INT >= 33 &&
@@ -121,6 +121,15 @@ class MainActivity : Activity() {
                 insets
             }
         } else root.fitsSystemWindows = true
+        if (GameDataVault.recovering) {
+            root.setPadding(dp(20),dp(48),dp(20),dp(20))
+            root.addView(headline("Recovering learning data","Automation stays paused while the previous local data is restored."))
+            root.addView(action("Check recovery",true) {
+                if (GameDataVault.recovering) backups.choose(false) else render()
+            })
+            setContentView(root)
+            return
+        }
         root.addView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(19), dp(16), dp(19), dp(10))
@@ -447,10 +456,10 @@ class MainActivity : Activity() {
         area.addView(card().apply {
             addView(label("Backups and advanced settings", 16f, ink, true))
             addView(verticalSpace(8))
-            addView(action("Export learning data") { chooseBackup(true) },
+            addView(action("Export encrypted learning backup") { backups.choose(true) },
                 LinearLayout.LayoutParams(-1, dp(48)))
             addView(verticalSpace(8))
-            addView(action("Restore learning data") { chooseBackup(false) },
+            addView(action("Restore learning data") { backups.choose(false) },
                 LinearLayout.LayoutParams(-1, dp(48)))
             addView(verticalSpace(8))
             addView(action("Advanced settings") {
@@ -532,14 +541,6 @@ class MainActivity : Activity() {
         startActivity(Intent(this, AdvancedSettingsActivity::class.java)
             .putExtra("edit_game_id", gameId).putExtra("edit_goals", goals))
     }
-    private fun chooseBackup(export: Boolean) {
-        val intent = Intent(if (export) Intent.ACTION_CREATE_DOCUMENT else Intent.ACTION_OPEN_DOCUMENT).apply {
-            addCategory(Intent.CATEGORY_OPENABLE)
-            type = "application/json"
-            if (export) putExtra(Intent.EXTRA_TITLE, "Asterion-learning-backup.json")
-        }
-        startActivityForResult(intent, if (export) exportRequest else importRequest)
-    }
     @Deprecated("Activity results maintained for existing Android 29+ support.")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
@@ -551,39 +552,7 @@ class MainActivity : Activity() {
             } else Toast.makeText(this, "Live perception permission not granted", Toast.LENGTH_LONG).show()
             return
         }
-        val uri = data?.data ?: return
-        if (resultCode != RESULT_OK) return
-        if (requestCode == exportRequest) {
-            try {
-                val payload = GameDataVault.export(this)
-                contentResolver.openOutputStream(uri, "w")?.use { it.write(payload) }
-                    ?: error("Cannot write backup")
-                Toast.makeText(this, "Learning backup exported", Toast.LENGTH_LONG).show()
-            } catch (e: Exception) {
-                Toast.makeText(this, "Export failed: ${e.message}", Toast.LENGTH_LONG).show()
-            }
-        } else if (requestCode == importRequest) {
-            AlertDialog.Builder(this).setTitle("Restore learning data?")
-                .setMessage("This replaces the Pilot profiles, learning history and goal records.")
-                .setNegativeButton("Cancel", null).setPositiveButton("Restore") { _, _ ->
-                    try {
-                        val buffer = ByteArrayOutputStream()
-                        contentResolver.openInputStream(uri)?.use { input ->
-                            val chunk = ByteArray(32768)
-                            while (true) {
-                                val n = input.read(chunk)
-                                if (n < 0) break
-                                require(buffer.size() + n <= 24 * 1024 * 1024) { "File too large" }
-                                buffer.write(chunk, 0, n)
-                            }
-                        } ?: error("Cannot read backup")
-                        GameDataVault.restore(this, buffer.toByteArray())
-                        render()
-                    } catch (e: Exception) {
-                        Toast.makeText(this, "Restore failed: ${e.message}", Toast.LENGTH_LONG).show()
-                    }
-                }.show()
-        }
+        backups.result(requestCode,resultCode,data)
     }
     override fun onBackPressed() {
         when {

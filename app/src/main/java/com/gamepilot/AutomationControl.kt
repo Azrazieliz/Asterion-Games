@@ -28,10 +28,11 @@ object AutomationControl {
         }
     }
     /** Scheduling remains active while paused; no actions are dispatched. */
-    fun enabled(context: Context): Boolean = mode(context) != Mode.OFF
-    fun running(context: Context): Boolean = mode(context) == Mode.RUNNING
+    fun enabled(context: Context): Boolean = !GameDataVault.recovering && mode(context) != Mode.OFF
+    fun running(context: Context): Boolean = !GameDataVault.recovering && mode(context) == Mode.RUNNING
 
     @Synchronized fun setMode(context: Context, newMode: Mode): Boolean {
+        if (GameDataVault.recovering) return false
         val previous = mode(context)
         if (newMode == previous) return true
         if (!prefs(context).edit().putString(KEY, newMode.name)
