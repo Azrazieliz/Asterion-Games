@@ -20,7 +20,7 @@ object ControlObjectives {
             "stage" to if(game.id==state.gameId) state.stage.name else "INACTIVE",
             "held" to account.held,"pending" to account.pending(System.currentTimeMillis()).size)
         val receipts=c.getSharedPreferences("games.commands",0)
-        val fingerprint=digest("$command/${game.id}/${game.packageName}/${account.edition.key}")
+        val fingerprint=digest("$command/${game.id}/${game.packageName}/${account.edition.key}${game.binding}")
         val old=receipts.getString(id,null)
         if(old!=null) {
             require(old==fingerprint)
@@ -31,7 +31,7 @@ object ControlObjectives {
             val result=runCatching {
                 val current=Profiles.all(c).single { it.id==game.id }
                 check(current.packageName==game.packageName && account.store.getBoolean("bridge.$command",false))
-                check(Edition.of(c,current.id)==account.edition)
+                check(current==game && Edition.of(c,current)==account.edition)
                 val service=GameAccessibilityService.instance
                 when(command) {
                     "pause","cancel" -> {

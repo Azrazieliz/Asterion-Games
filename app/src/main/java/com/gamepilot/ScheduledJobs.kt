@@ -9,7 +9,7 @@ object ScheduledJobs {
     private fun prefs(context: Context) = context.getSharedPreferences("scheduled_jobs_v1", 0)
 
     internal fun identity(context: Context, game: GameProfile) =
-        digest("${game.id}|${game.packageName}|${Edition.of(context,game.id).key}")
+        digest("${game.id}|${game.packageName}|${Edition.of(context,game).key}${game.binding}")
 
     private fun read(context: Context): List<PendingJob>? {
         val store = prefs(context)

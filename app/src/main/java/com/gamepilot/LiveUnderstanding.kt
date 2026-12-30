@@ -103,7 +103,7 @@ internal class Demonstrations(private val c:Context) {
     private var firstAt=0L
     fun observe(event:AccessibilityEvent) {
         if(event.eventType!=AccessibilityEvent.TYPE_VIEW_CLICKED) return
-        val p=Profiles.all(c).singleOrNull { it.packageName==event.packageName?.toString() }?:return
+        val p=Profiles.all(c).singleOrNull { it.packageName==event.packageName?.toString() && GameAccounts.ready(c,it) }?:return
         val account=AccountState(c,p)
         if(account.held || account.store.getLong("demonstrate",0)<System.currentTimeMillis() || event.isPassword) return
         val frame=VisionBus.latest?:return
@@ -114,12 +114,12 @@ internal class Demonstrations(private val c:Context) {
         val anchor=frame.textValues().firstOrNull { it!=label && it.length in 2..60 && !it.any(Char::isDigit) }?:return
         val target=frame.texts.singleOrNull { !it.disputed && GameKnowledge.normalize(it.label)==label }?:return
         icon=IconMemory.teach(frame,target.bounds)
-        before=frame; press=anchor to label; source=p.packageName; next=null
+        before=frame; press=anchor to label; source=account.scope; next=null
     }
     fun after(game:GameProfile,frame:LiveFrame) {
         val old=before?:return
         val (anchor,action)=press?:return
-        if(game.packageName!=source || frame.time-old.time>15000) { before=null; return }
+        if(AccountState(c,game).scope!=source || frame.time-old.time>15000) { before=null; return }
         if(frame.time<=old.time || frame.textValues().any(AccountState::unsafe)) return
         val account=AccountState(c,game)
         if(account.store.getLong("demonstrate",0)<frame.time) return

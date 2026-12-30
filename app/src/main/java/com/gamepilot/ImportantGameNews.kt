@@ -80,10 +80,10 @@ object ImportantGameNews {
             "server closure").any { t.contains(it) }
     }
     private fun readFeed(game:GameProfile):List<Story>{
-        val q=if(game.id==26) "\"Shoujo Kaisen\" OR \"Attack on Time\""
-            else if(game.id==22) "\"少女廻戦\" game"
+        val q=if(game.gameId==26) "\"Shoujo Kaisen\" OR \"Attack on Time\""
+            else if(game.gameId==22) "\"少女廻戦\" game"
             else "\""+game.title.replace("\"","")+"\" game"
-        val locale=if(game.id==22) "&hl=ja-JP&gl=JP&ceid=JP:ja"
+        val locale=if(game.gameId==22) "&hl=ja-JP&gl=JP&ceid=JP:ja"
             else "&hl=en-US&gl=US&ceid=US:en"
         val url="https://news.google.com/rss/search?q="+
             URLEncoder.encode(q+" when:7d","UTF-8")+locale
@@ -132,7 +132,7 @@ object ImportantGameNews {
     }
     fun sync(context:Context):Int{
         // Known account-specific news sources take priority over unresearched games.
-        val games=Profiles.all(context).filter{it.packageName.isNotBlank()}
+        val games=Profiles.all(context).filter{!it.secondary && it.packageName.isNotBlank()}
             .sortedWith(compareBy<GameProfile>{
                 when(it.id){26->0;22->1;else->2}
             }.thenByDescending{GameNewsDirectory.candidateSources(it.id).size}

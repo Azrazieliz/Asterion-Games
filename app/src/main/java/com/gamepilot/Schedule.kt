@@ -12,7 +12,7 @@ object Scheduler {
     private fun alarms(context: Context) = context.getSharedPreferences("routine_alarms", 0)
 
     private fun identity(p: GameProfile) = listOf(p.packageName, p.hour, p.minute, p.serverZone,
-        p.daysMask, p.resetHour, p.resetMinute, p.weekStart).joinToString("|")
+        p.daysMask, p.resetHour, p.resetMinute, p.weekStart).joinToString("|")+p.binding+p.editionCode
 
     /** Also used on boot, clock changes and process restart. The stored occurrence
      * is advanced only after a due routine has entered the durable job queue. */

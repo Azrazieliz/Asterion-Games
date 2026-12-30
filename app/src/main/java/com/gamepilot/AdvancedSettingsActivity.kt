@@ -134,11 +134,11 @@ class AdvancedSettingsActivity : Activity() {
                 setOnClickListener {
                     AlertDialog.Builder(this@AdvancedSettingsActivity)
                         .setTitle(p.title + " — gameplay plan")
-                        .setMessage(GamePlaybooks.overview(p.id))
+                        .setMessage(GamePlaybooks.overview(p.gameId))
                         .setPositiveButton("Close", null).show()
                 }
             })
-            if (p.id == AttackOnTimeVideoProfile.GAME_ID) {
+            if (p.gameId == AttackOnTimeVideoProfile.GAME_ID) {
                 row.addView(Button(this).apply {
                     text = "Training: 15-minute Attack on Time recording"
                     setOnClickListener {
@@ -180,13 +180,13 @@ class AdvancedSettingsActivity : Activity() {
                     }
                 })
             }
-            if (ShoujoKaisenResources.account(p.id) != null) {
+            if (ShoujoKaisenResources.account(p.gameId) != null) {
                 row.addView(Button(this).apply {
                     text = "Shoujo Kaisen — resource allocation rules"
                     setOnClickListener {
                         AlertDialog.Builder(this@AdvancedSettingsActivity)
                             .setTitle(p.title + " — resource policy")
-                            .setMessage(ShoujoKaisenResources.overview(p.id))
+                            .setMessage(ShoujoKaisenResources.overview(p.gameId))
                             .setPositiveButton("Close", null).show()
                     }
                 })

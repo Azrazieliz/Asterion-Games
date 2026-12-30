@@ -31,6 +31,8 @@ Work only on `work/games-native-implementation-20261213`. Fetch this ref before 
 
 - Learning backup flows now validate all records before writing, encrypt portable files with PBKDF2/AES-GCM, accept legacy imports and quarantine restored jobs. A Keystore-encrypted undo log recovers both SQLite stores and preferences. Android work runs off the UI thread. The 84-test JVM run includes wrong-key and damage detection and faults after each logical store write, including a second interruption during recovery. The Android instrumentation APK compiled. On-device journal and native execution still need verification. The learning archive does not yet include all Codex or personal data.
 
+- A game can have named profiles for distinct player IDs on one installation. Schedules, account stores, route history and pending jobs use separate profile IDs. Edition books and title safety checks follow the original game. Additional profiles start without macros, schedules or legacy personal rosters. Shared input requires two repeated live ID observations and fails closed on missing, conflicting or duplicate selectors. New links use Android Keystore. 88 JVM tests passed including generated and conflicting profile cases. Same-UID accounts on different servers and automatic sign-in changes are not supported. Migration of older unscoped learning across installation changes remains open.
+
 ## Open work and continuation
 
 1. Verify native invocation, sensors, power management and authorized gestures on Android. Compare signer fingerprints before any future upgrade.

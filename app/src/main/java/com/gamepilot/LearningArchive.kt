@@ -49,11 +49,17 @@ internal class LearningArchive private constructor(
 
         private fun profiles(rows: JSONArray) {
             val ids=hashSetOf<Long>()
+            val profiles=mutableListOf<GameProfile>()
             repeat(rows.length()) { i ->
                 val row=rows.getJSONObject(i)
                 require(ids.add(row.whole("id",1L..1000000L))) { "Duplicate profile ID" }
                 require(row.text("title").isNotBlank())
                 if (row.has("package")) row.text("package")
+                val id=row.getInt("id")
+                val gameId=if(row.has("gameId")) row.whole("gameId",1L..1000000).toInt() else id
+                profiles.add(GameProfile(id,row.text("title"),row.optString("package"),0,0,false,emptyList(),
+                    gameId=gameId,accountToken=row.optString("accountToken"),realm=row.optString("realm"),
+                    editionCode=row.optString("editionCode")))
                 for (field in listOf("enabled","adaptive")) if (row.has(field)) require(row.get(field) is Boolean)
                 for ((field, range) in mapOf("hour" to 0L..23L,"minute" to 0L..59L,
                     "resetHour" to 0L..23L,"resetMinute" to 0L..59L,"weekStart" to 1L..7L,
@@ -74,6 +80,7 @@ internal class LearningArchive private constructor(
                     }
                 }
             }
+            AccountProfiles.validate(profiles)
         }
 
         private fun decodeStore(name: String, data: JSONObject, portable: Boolean): Map<String, Any> {

@@ -25,8 +25,22 @@ data class GameProfile(
     val resetMinute: Int = 0,
     val serverZone: String = "",
     val weekStart: Int = 1,
-    val daysMask: Int = ServerCalendar.EVERY_DAY
-)
+    val daysMask: Int = ServerCalendar.EVERY_DAY,
+    // id remains the unique opaque scheduling and learning profile ID.
+    // gameId owns mechanics, source records and title-specific safety rules.
+    val gameId: Int = id,
+    val accountToken: String = "",
+    val realm: String = "",
+    val editionCode: String = ""
+) {
+    val secondary get() = id != gameId
+    val binding get() = if (secondary) ".$accountToken" else ""
+    val displayTitle get() = when (id) {
+        22 -> "Shoujo Kaisen · JP"
+        26 -> "Shoujo Kaisen · Global"
+        else -> title
+    }
+}
 
 sealed class GameAction {
     data class Tap(val x: Float, val y: Float, val duration: Long = 80) : GameAction()
@@ -54,7 +68,9 @@ object Profiles {
                     o.optBoolean("adaptive", true), o.optInt("maxMinutes", 0).coerceAtLeast(0),
                     o.optInt("resetHour", 0).coerceIn(0, 23),
                     o.optInt("resetMinute", 0), o.optString("serverZone", ""),
-                    o.optInt("weekStart", 1), o.optInt("daysMask", ServerCalendar.EVERY_DAY)
+                    o.optInt("weekStart", 1), o.optInt("daysMask", ServerCalendar.EVERY_DAY),
+                    o.optInt("gameId", o.getInt("id")), o.optString("accountToken", ""),
+                    o.optString("realm", ""), o.optString("editionCode", "")
                 ).let { profile ->
                     // Keep the profile editable, but never schedule using a guessed zone or invalid time.
                     if (runCatching { profile.calendar }.isSuccess) profile
@@ -79,12 +95,16 @@ object Profiles {
     }
     fun save(context: Context, profiles: List<GameProfile>) {
         val all = JSONArray()
+        check(!GameDataVault.recovering) { "Finish learning recovery first" }
+        AccountProfiles.validate(profiles)
         profiles.sortedBy { it.id }.forEach { p ->
             val o = JSONObject().put("id", p.id).put("title", p.title).put("package", p.packageName)
                 .put("hour", p.hour).put("minute", p.minute).put("enabled", p.enabled)
                 .put("adaptive", p.adaptive).put("maxMinutes", p.maxMinutes)
                 .put("resetHour", p.resetHour).put("resetMinute", p.resetMinute)
                 .put("serverZone", p.serverZone).put("weekStart", p.weekStart).put("daysMask", p.daysMask)
+                .put("gameId", p.gameId).put("accountToken", p.accountToken)
+                .put("realm", p.realm).put("editionCode", p.editionCode)
             val actions = JSONArray()
             p.actions.forEach { step ->
                 val s = when (step) {
@@ -98,7 +118,9 @@ object Profiles {
             o.put("actions", actions)
             all.put(o)
         }
-        context.getSharedPreferences("profiles", 0).edit().putString(KEY, all.toString()).apply()
+        check(context.getSharedPreferences("profiles", 0).edit().putString(KEY, all.toString()).commit()) {
+            "Could not save profile changes"
+        }
     }
     private fun parseAction(o: JSONObject): GameAction? = when (o.optString("type")) {
         "tap" -> GameAction.Tap(o.getDouble("x").toFloat(), o.getDouble("y").toFloat(), o.optLong("ms", 80))

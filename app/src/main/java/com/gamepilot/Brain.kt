@@ -117,7 +117,7 @@ class Brain(private val context: Context) {
         if (game.id != proof.gameId) { pending = null; return false }
         if (frame.time <= proof.observedTime) return true
         val values = frame.textValues()
-        val stillPresent = values.any { it == proof.label && GameKnowledge.explicitSuccess(game.id, proof.goal, it) }
+        val stillPresent = values.any { it == proof.label && GameKnowledge.explicitSuccess(game.gameId, proof.goal, it) }
         if (stillPresent && frame.time - proof.observedTime < 10_000L) {
             ledger.verify(game.id, proof.goal, proof.label)
             FailureRecoveryLab.clear(context,game.id)
@@ -141,7 +141,7 @@ class Brain(private val context: Context) {
 
     fun choose(game: GameProfile, frame: LiveFrame): Choice? {
         if (pending != null) return null
-        if (game.id == AttackOnTimeVideoProfile.GAME_ID) {
+        if (game.gameId == AttackOnTimeVideoProfile.GAME_ID) {
             val screen = AttackOnTimeVideoProfile.identify(frame.textValues())
             if (AttackOnTimeVideoProfile.mustPause(screen, frame.textValues())) {
                 Events.record(context, "${game.title}: paused at guarded screen ${screen.name}")
@@ -150,7 +150,7 @@ class Brain(private val context: Context) {
         }
         // Dragon Mine Wars is a competitive five-garrison mode. Do not blindly
         // select Occupy, Challenge, Plunder or a formation from OCR cues.
-        if (DragonMineWars.requiresPlanner(game.id, frame.textValues())) {
+        if (DragonMineWars.requiresPlanner(game.gameId, frame.textValues())) {
             // Non-destructive observation is permitted. Never select the mine's
             // Occupy/Challenge/Plunder/Withdraw buttons without structured state.
             if (DragonMineWars.identify(frame.textValues()) == DragonMineWars.Screen.MAP) {
@@ -177,7 +177,7 @@ class Brain(private val context: Context) {
             return null
         }
         val resourceSensitiveScreen =
-            ShoujoKaisenResources.needsStructuredResourceDecision(game.id, frame.textValues())
+            ShoujoKaisenResources.needsStructuredResourceDecision(game.gameId, frame.textValues())
         if (resourceSensitiveScreen)
             Events.record(context, "${game.title}: structured resource state required before dispatch/shop/extractor")
         if (GameKnowledge.screenUnsafe(frame)) {
@@ -203,7 +203,7 @@ class Brain(private val context: Context) {
             frame.texts.forEach { seen ->
                 if (seen.disputed || seen.bounds.isEmpty || frame.width < 1 || frame.height < 1) return@forEach
                 val word = GameKnowledge.normalize(seen.label)
-                if (game.id == 26 &&
+                if (game.gameId == 26 &&
                     AttackOnTimeVideoProfile.identify(frame.textValues()) ==
                         AttackOnTimeVideoProfile.Scene.HERO_DRAW) {
                     // Never select the adjacent paid 10-draw button.
@@ -211,8 +211,8 @@ class Brain(private val context: Context) {
                         !(word.contains("free once") || word.contains("free draw")))
                         return@forEach
                 }
-                if(!TacticalInput.allowed(game.id,frame,word,seen.bounds)) return@forEach
-                val verifiedFreeLabel = game.id == 26 &&
+                if(!TacticalInput.allowed(game.gameId,frame,word,seen.bounds)) return@forEach
+                val verifiedFreeLabel = game.gameId == 26 &&
                     AttackOnTimeVideoProfile.identify(frame.textValues()) ==
                         AttackOnTimeVideoProfile.Scene.HERO_DRAW &&
                     (word.contains("free once") || word.contains("free draw"))
@@ -247,10 +247,10 @@ class Brain(private val context: Context) {
                 !seen.disputed && GameKnowledge.normalize(seen.label)==edge.label.removePrefix("ocr:") && !seen.bounds.isEmpty &&
                     Movement.latest?.moving(seen.bounds,frame)!=true
             }}
-            if (!resourceSensitiveScreen && !TacticalInput.protectedScene(game.id,frame) && remembered != null &&
+            if (!resourceSensitiveScreen && !TacticalInput.protectedScene(game.gameId,frame) && remembered != null &&
                 rememberedTarget!=null && frame.width>0 && frame.height>0 &&
                 !AccountState.unsafe(remembered.label) &&
-                !(game.id == 26 &&
+                !(game.gameId == 26 &&
                   AttackOnTimeVideoProfile.identify(frame.textValues()) ==
                       AttackOnTimeVideoProfile.Scene.HERO_DRAW)) {
                 val attempts = currentAttempts[remembered.actionKey] ?: 0
@@ -267,8 +267,8 @@ class Brain(private val context: Context) {
             // Explicitly configured actions can be learned against the current observed scene.
             // Adaptive replay must not execute unclassified screen-coordinate macros
             // on a screen where free and paid gacha offers coexist.
-            val scriptedCandidates = if (frame.texts.any { it.disputed } || resourceSensitiveScreen || TacticalInput.protectedScene(game.id,frame) || frame.textValues().any(AccountState::unsafe)) emptyList()
-                else if (game.id == 26 &&
+            val scriptedCandidates = if (frame.texts.any { it.disputed } || resourceSensitiveScreen || TacticalInput.protectedScene(game.gameId,frame) || frame.textValues().any(AccountState::unsafe)) emptyList()
+                else if (game.gameId == 26 &&
                 AttackOnTimeVideoProfile.identify(frame.textValues()) ==
                     AttackOnTimeVideoProfile.Scene.HERO_DRAW) emptyList()
                 else game.actions.filterIsInstance<GameAction.Tap>()
@@ -309,7 +309,7 @@ class Brain(private val context: Context) {
             if (changed) "Live state changed, not verified completion"
             else "No meaningful state change")
         val evidence = currentText.firstOrNull { label ->
-            label !in previousText && GameKnowledge.explicitSuccess(game.id, choice.goal, label)
+            label !in previousText && GameKnowledge.explicitSuccess(game.gameId, choice.goal, label)
         }
         if (evidence != null) {
             pending = PendingProof(game.id, choice.goal, choice.key, evidence, after.time)

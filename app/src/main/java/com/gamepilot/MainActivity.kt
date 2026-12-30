@@ -223,7 +223,7 @@ class MainActivity : Activity() {
         val selected = selectedGameId?.let { id -> Profiles.all(this).firstOrNull { it.id == id } }
         if (selected != null) { gameDetail(selected); return }
         val profiles = Profiles.all(this)
-        val linked = profiles.count { it.packageName.isNotBlank() }
+        val linked = profiles.map { it.packageName }.filter { it.isNotBlank() }.distinct().size
         val active = profiles.count { it.enabled }
         area.addView(headline("Your games", "$linked installed • $active scheduled"))
         area.addView(label("Select a game to see its account, routine and characters.",
@@ -245,9 +245,9 @@ class MainActivity : Activity() {
         fun fill(query: String) {
             list.removeAllViews()
             profiles.sortedWith(compareBy<GameProfile> {
-                if (it.id == 26) 0 else if (it.id == 22) 1 else 2
-            }.thenBy { it.id }).filter {
-                it.title.contains(query, true) || it.packageName.contains(query, true)
+                if (it.gameId == 26) 0 else if (it.gameId == 22) 1 else 2
+            }.thenBy { it.gameId }.thenBy { it.id }).filter {
+                it.displayTitle.contains(query, true) || it.realm.contains(query,true) || it.packageName.contains(query, true)
             }.forEach { game ->
                 val c = card()
                 val account = GameAccounts.current(this, game)
@@ -265,11 +265,12 @@ class MainActivity : Activity() {
                     orientation=LinearLayout.VERTICAL
                     setPadding(dp(12),0,0,0)
                 }
-                info.addView(label(if(game.id==26) "Shoujo Kaisen · Global"
-                    else if(game.id==22) "Shoujo Kaisen · JP" else game.title,16f,ink,true))
+                info.addView(label(game.displayTitle,16f,ink,true))
                 info.addView(label(when {
                     game.packageName.isBlank() -> "Game not detected"
-                    account.playerId != null -> "Player identified • " + account.playerId
+                    !account.readable -> "Player identity unavailable"
+                    account.playerId != null -> "Player •••" + account.playerId.takeLast(4) + " · "+account.region
+                    account.expected != null -> "Waiting for live player verification"
                     else -> "Game detected • player ID not yet read"
                 },12f,muted))
                 if(game.enabled)
@@ -305,8 +306,7 @@ class MainActivity : Activity() {
     }
     private fun gameDetail(p: GameProfile) {
         val owner = GameAccounts.current(this,p)
-        val title = if(p.id == 26) "Shoujo Kaisen · Global"
-            else if(p.id == 22) "Shoujo Kaisen · JP" else p.title
+        val title = p.displayTitle
         area.addView(action("‹ All games") { selectedGameId=null; render() })
         area.addView(action("Gameplay modes · Account · Codex") { startActivity(Intent(this,GamesWorkspace::class.java).putExtra("game",p.id).putExtra("page","Gameplay")) })
         area.addView(verticalSpace(12))
@@ -333,10 +333,34 @@ class MainActivity : Activity() {
         area.addView(card().apply{
             addView(label("Your account",17f,ink,true))
             addView(verticalSpace(7))
-            addView(label(if(owner.playerId!=null) "Player ID: "+owner.playerId
-                else if(p.packageName.isNotBlank())
-                    "Game detected. Asterion will identify the player ID when its profile appears in the live game."
-                else "Install the game before connecting an account.",13f,muted))
+            val region=listOf(owner.region,p.realm).filter { it.isNotBlank() }.joinToString(" · ")
+            addView(label(when {
+                !owner.readable -> "Player identity is unavailable. Automation is blocked."
+                owner.playerId!=null -> "Verified player •••${owner.playerId.takeLast(4)} · $region"
+                owner.expected!=null -> "Waiting for player •••${owner.expected.takeLast(4)} · $region. Show the player ID in the game."
+                p.packageName.isBlank() -> "Choose an installation before connecting an account."
+                else -> "Show your player ID in the game or link it here for verification."
+            },13f,muted))
+            if (owner.readable && p.packageName.isNotBlank()) {
+                val add=owner.expected!=null
+                addView(action(if(add) "Add another account" else "Link player ID") {
+                    AccountEditor(this@MainActivity).open(p,add) { account ->
+                        selectedGameId=account.id
+                        render()
+                    }
+                })
+                val other=GameAccounts.group(this@MainActivity,p).filter { it.id!=p.id }
+                if (other.isNotEmpty()) {
+                    addView(label("Select the signed-in player in the game before running a routine.",13f,muted))
+                    addView(action("View another account") {
+                        AlertDialog.Builder(this@MainActivity).setTitle("Accounts on this installation")
+                            .setItems(other.map { it.displayTitle }.toTypedArray()) { _,i ->
+                                selectedGameId=other[i].id
+                                render()
+                            }.show()
+                    })
+                }
+            }
             if(GameCodexBridge.accountFor(p.id)!=null){
                 val synced=GameCodexBridge.refresh(this@MainActivity,p.id)
                 addView(verticalSpace(6))

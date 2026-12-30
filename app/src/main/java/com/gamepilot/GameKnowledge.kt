@@ -68,9 +68,9 @@ object GameKnowledge {
         val base = when (goal.type) {
             GoalType.REWARDS -> collect + listOf("reward", "mailbox", "inbox", "gift", "プレゼント", "メール", "邮件")
             GoalType.DAILIES -> daily + collect
-            GoalType.FARMING -> farm + (selectedGames[game.id] ?: emptyList())
+            GoalType.FARMING -> farm + (selectedGames[game.gameId] ?: emptyList())
         }
-        return (GamePlaybooks.cues(game.id, goal.type) + base + goal.customCues).map(::normalize).distinct()
+        return (GamePlaybooks.cues(game.gameId, goal.type) + base + goal.customCues).map(::normalize).distinct()
     }
     fun explicitSuccess(goal: GameGoal, label: String): Boolean {
         val cues = when (goal.type) {

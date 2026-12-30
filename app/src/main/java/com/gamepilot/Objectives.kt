@@ -9,8 +9,8 @@ import kotlin.math.abs
 internal enum class PlayMode { DAILIES, FARM, EVENTS }
 
 internal class AccountState(val context:Context,val game:GameProfile) {
-    val edition=Edition.of(context,game.id)
-    private val scope=edition.key+"."+digest(game.packageName)
+    val edition=Edition.of(context,game)
+    val scope=edition.key+"."+digest(game.packageName)+game.binding
     val store=context.getSharedPreferences("account.$scope",0)
     val news=context.getSharedPreferences("official."+edition.key,0)
     val held get()=store.getBoolean("held",false) || store.getBoolean("accountConflict",false)
@@ -65,7 +65,7 @@ internal class AccountState(val context:Context,val game:GameProfile) {
             val item=op.getString("item")
             val owned=state.optJSONObject("inventory")?.optLong(item,-1)?:-1L
             if(owned<0 || owned>=op.getLong("target")) return false
-            if(game.id in listOf(22,26) && op.optString("category") !in listOf("story","trials")) return false
+            if(game.gameId in listOf(22,26) && op.optString("category") !in listOf("story","trials")) return false
         }
         return true
     }
@@ -195,7 +195,7 @@ internal class SemanticSession(private val account:AccountState) {
         }
         for(other in equivalent) account.save(account.proofKey(other,now),receipt)
         for(goal in activeGoals(account.context,game)) {
-            if(goal.id !in op.words("covers") || !GameKnowledge.explicitSuccess(game.id,goal,proof)) continue
+            if(goal.id !in op.words("covers") || !GameKnowledge.explicitSuccess(game.gameId,goal,proof)) continue
             val ledger=GoalLedger(account.context)
             if(ledger.read(game.id,goal).status!=GoalStatus.VERIFIED) ledger.verify(game.id,goal,proof)
         }
@@ -300,8 +300,8 @@ internal class SemanticSession(private val account:AccountState) {
         if(awaitingResult) return null
         if(old==null || old.time>=now || now-old.time>3500 || frame.width<=0 || frame.height<=0 ||
             labels.any(AccountState::unsafe) || GameKnowledge.screenUnsafe(frame) ||
-            DragonMineWars.requiresPlanner(game.id,labels) ||
-            ShoujoKaisenResources.needsStructuredResourceDecision(game.id,labels)) return null
+            DragonMineWars.requiresPlanner(game.gameId,labels) ||
+            ShoujoKaisenResources.needsStructuredResourceDecision(game.gameId,labels)) return null
         if(op.getString("mode")=="EVENTS" && !visible(op.getString("liveTitle"))) return null
         if(op.getString("mode")=="FARM") {
             if(!visible(op.getString("stage"))) return null
@@ -323,9 +323,9 @@ internal class SemanticSession(private val account:AccountState) {
             if(key in rejected || trail.any { transition(op,it)==key } || !visible(candidate.getString("screen")) ||
                 visible(candidate.getString("after")) || !candidate.words("requires").all(::visible)) continue
             val label=GameKnowledge.normalize(candidate.getString("action"))
-            val action=TacticalInput.resolve(frame,old,candidate,game.id) ?: run {
+            val action=TacticalInput.resolve(frame,old,candidate,game.gameId) ?: run {
                 if(!candidate.has("icon") || candidate.optString("control","TAP")!="TAP" ||
-                    TacticalInput.protectedScene(game.id,frame) || label in labels ||
+                    TacticalInput.protectedScene(game.gameId,frame) || label in labels ||
                     GameKnowledge.normalize(candidate.getString("screen")) !in old.textValues()) return@run null
                 val icon=account.read("icon."+candidate.getString("icon"))
                 if(icon.optString("screen")!=candidate.getString("screen") || icon.optString("action")!=label) return@run null
@@ -357,7 +357,7 @@ internal fun activeGoals(c:Context,g:GameProfile):List<GameGoal> {
     if(ScheduledJobs.eventOnly(c,g)) return emptyList()
     return GoalSettings.get(c,g.id).filter { goal ->
         goal.enabled && when(goal.type) {
-            GoalType.FARMING -> g.id !in listOf(22,26) && account.enabled(PlayMode.FARM) &&
+            GoalType.FARMING -> g.gameId !in listOf(22,26) && account.enabled(PlayMode.FARM) &&
                 account.entries("operation.").none { it.optString("mode")=="FARM" }
             else -> account.enabled(PlayMode.DAILIES)
         }

@@ -133,9 +133,20 @@ class GamesWorkspace:Activity() {
         body.removeAllViews()
         val a=account
         text("$page   /   ${a.edition.server}",true)
-        if(a.edition.server=="Unknown") button("Confirm this installation uses the Japanese server") {
-            getSharedPreferences("editions",0).edit().putBoolean("jp${profile.id}",true).commit()
-            show()
+        if(a.edition.server=="Unknown" && !profile.secondary) button("Set the game edition") {
+            dialog("Edition code · separate knowledge and player records",hint="JP, Global, EU or a regional code") { code ->
+                val edition=Edition(profile.gameId,code)
+                require(edition.server!="Unknown")
+                val all=Profiles.all(this)
+                require(profile in all)
+                require(GameAccessibilityService.instance?.playing!=true) { "Pause gameplay before changing editions" }
+                val next=profile.copy(editionCode=edition.server,enabled=false)
+                Profiles.save(this,all.map { if(it.id==profile.id) next else it })
+                GameAccounts.foregroundChanged()
+                Scheduler.schedule(this,next)
+                profile=next
+                show()
+            }
         }
         if(profile.id == -1 && page !in listOf("Codex","Laboratory")) {
             text("Original source access only. NoWorld controls its own combat.")
@@ -371,7 +382,7 @@ class GamesWorkspace:Activity() {
     }
     private fun research(a:AccountState) {
         text("Regional sources",true)
-        if(profile.id in listOf(22,26)) {
+        if(profile.gameId in listOf(22,26)) {
             toggle("Crawl public Shoujo references and artwork",a.news.getBoolean("references",false)) { a.news.edit().putBoolean("references",it).commit() }
             text(a.news.getString("referenceStatus","No reference crawl yet").orEmpty())
             button("Index existing embedded pack") { book({ ShoujoResearch(a).importExisting(it) }) { text("$it catalogue entries") } }
@@ -381,7 +392,7 @@ class GamesWorkspace:Activity() {
             OfficialAcquisition(a).register(address)
             show()
         }
-        GameNewsDirectory.candidateSources(profile.id).filter {
+        GameNewsDirectory.candidateSources(profile.gameId).filter {
             (a.edition.server=="JP" && it.locale=="ja") || (a.edition.server=="Global" && it.locale=="en")
         }.forEach { source ->
             button("Confirm official @${source.handle}") { add("@"+source.handle) }

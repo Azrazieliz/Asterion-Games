@@ -89,10 +89,10 @@ internal class ShoujoResearch(private val account:AccountState) {
 
     /** Source rows retain their native identities. No automatic cross-server alias matching. */
     fun advance() {
-        if(account.game.id !in listOf(22,26) || !permitted()) return
+        if(account.game.gameId !in listOf(22,26) || !permitted()) return
         val now=System.currentTimeMillis()
         if(now<prefs.getLong("referenceAfter",0)) return
-        val urls=if(account.game.id==22) listOf(wiki,game8) else listOf(wiki)
+        val urls=if(account.game.gameId==22) listOf(wiki,game8) else listOf(wiki)
         val url=urls.minByOrNull { prefs.getLong("due.$it",0) }?:return
         if(prefs.getLong("due.$url",0)>now) return
         val file=File(ctx.filesDir,"reference-"+account.edition.key+digest(url))
@@ -137,7 +137,7 @@ internal class ShoujoResearch(private val account:AccountState) {
     }
 
     fun importExisting(book:GameBook):Int {
-        require(account.game.id in setOf(22,26))
+        require(account.game.gameId in setOf(22,26))
         val catalog=File(ctx.filesDir,"codex/data/catalog.json")
         require(catalog.isFile) { "Open the embedded Codex pack first" }
         val data=JSONObject(catalog.readText())

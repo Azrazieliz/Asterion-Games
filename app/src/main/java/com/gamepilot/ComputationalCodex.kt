@@ -51,14 +51,16 @@ internal data class Edition(val id:Int,val server:String) {
     val key = "$game.$server"
     init {
         require(id > 0 || id == -1)
-        require(server in setOf("JP","Global","Unknown","Original"))
-        require(when(id) { 22 -> server=="JP"; 26 -> server=="Global"; -1 -> server=="Original"; else -> server=="JP" || server=="Unknown" })
+        require(server.matches(Regex("[A-Za-z0-9][A-Za-z0-9-]{0,31}"))) { "Invalid edition code" }
+        require(when(id) { 22 -> server=="JP"; 26 -> server=="Global"; -1 -> server=="Original"; else -> server!="Original" })
     }
     companion object {
-        fun of(c:Context,id:Int) = Edition(id,when(id) {
+        fun of(c:Context,profile:GameProfile) = Edition(profile.gameId,when(profile.gameId) {
             -1 -> "Original"
-            22,26 -> GameAccounts.region(id)
-            else -> if(c.getSharedPreferences("editions",0).getBoolean("jp$id",false)) "JP" else "Unknown"
+            22,26 -> GameAccounts.region(profile.gameId)
+            else -> profile.editionCode.ifBlank {
+                if(c.getSharedPreferences("editions",0).getBoolean("jp${profile.gameId}",false)) "JP" else "Unknown"
+            }
         })
     }
 }

@@ -71,18 +71,18 @@ class GameAccessibilityService : AccessibilityService() {
             val now = System.currentTimeMillis()
             // Passive identity observation also works during manual gameplay.
             // It must never click or attempt to run a daily routine.
-            if (now - accountLastScanAt >= 1200L) {
+            if (!playing && now - accountLastScanAt >= 1200L) {
                 accountLastScanAt = now
                 val candidates = Profiles.all(this).filter { it.packageName == pkg }
-                if (candidates.size == 1) {
+                if (candidates.isNotEmpty()) {
                     val live = VisionBus.latest
                     val frame = LiveUnderstanding.fuse(live?.takeIf { now-it.time in 0..2500L && it.time>=foregroundSince },
                         UiTreePerception.snapshot(rootInActiveWindow, resources.displayMetrics, pkg))
                     if (frame != null && frame.time>=foregroundSince && pkg==lastWindowPackage) {
-                        GameAccounts.observe(this,candidates.single(),frame)
-                        if(!playing && !frame.conflictingCount && !AccountState(this,candidates.single()).held) {
-                            demonstrations.after(candidates.single(),frame)
-                            bulletins.observe(AccountState(this,candidates.single()),frame)
+                        val owner=GameAccounts.passive(this,candidates,frame)
+                        if(owner!=null && !frame.conflictingCount && !AccountState(this,owner).held) {
+                            demonstrations.after(owner,frame)
+                            bulletins.observe(AccountState(this,owner),frame)
                         }
                     }
                 }
@@ -178,8 +178,7 @@ class GameAccessibilityService : AccessibilityService() {
         queue.remove(p)
         val configured=Profiles.all(this)
         if (ScheduledJobs.recover(this, true).none { it.id == p.id }) { main.post { startNext() }; return }
-        if(configured.count { it.packageName==p.packageName }!=1 ||
-            p !in configured) {
+        if(!GameAccounts.routable(this,p,configured.filter { it.packageName==p.packageName })) {
             Events.record(this,"${p.title}: ambiguous or changed package assignment")
             main.post { startNext() }
             return
@@ -222,13 +221,14 @@ class GameAccessibilityService : AccessibilityService() {
             Events.record(this, "${p.title}: codex " + sync.state.name + " (" +
                 sync.ownedCount + " character entries)")
         }
+        GameAccounts.foregroundChanged()
         active = p
         sessionScope = ScheduledJobs.identity(this, p)
         playing=true
         SessionStatus.set(this,p.id,p.title,SessionStatus.Stage.RUNNING,
             "Launching and reading game")
         sessionStartedAt = System.currentTimeMillis()
-        sessionAccount = GameAccounts.current(this, p).playerId ?: "unverified:${p.id}"
+        sessionAccount = GameAccounts.current(this, p).playerId ?: "local-unverified:${p.id}"
         val trackingGoals = activeGoals(this,p).filter { it.enabled }
         sessionObjectiveSignature = trackingGoals.joinToString("|") { "${it.id}:${it.targetRuns}" }
         val ledger = GoalLedger(this)
@@ -276,7 +276,7 @@ class GameAccessibilityService : AccessibilityService() {
             val hasObjectives = activeGoals(this,game).isNotEmpty() || operationStarted
             val context=AccountState(this,game)
             val now=System.currentTimeMillis()
-            val completed=sameInstallation(game) && !context.held && hasObjectives && brain.complete(game) && context.pending(now).isEmpty() &&
+            val completed=sameInstallation(game) && GameAccounts.ready(this,game) && !context.held && hasObjectives && brain.complete(game) && context.pending(now).isEmpty() &&
                 obligations.all { (key,op) -> context.store.contains(key) && context.resolved(op,now) }
             ScheduledJobs.finished(this, game, completed)
             SessionStatus.set(this,game.id,game.title,
@@ -289,7 +289,7 @@ class GameAccessibilityService : AccessibilityService() {
                 val now = GoalLedger(this).read(game.id,goal).verifiedRuns
                 now >= goal.targetRuns && start < goal.targetRuns
             }
-            if (sameInstallation(game) && !context.held && sessionTargetGoals > 0 && sessionObjectiveSignature.isNotBlank()) {
+            if (sameInstallation(game) && GameAccounts.ready(this,game) && !context.held && sessionTargetGoals > 0 && sessionObjectiveSignature.isNotBlank()) {
                 val result = StrategyExperiment.Run(
                     game.id, sessionAccount, if (game.adaptive) "adaptive" else "scripted",
                     sessionObjectiveSignature, sessionStartedAt,
@@ -321,7 +321,7 @@ class GameAccessibilityService : AccessibilityService() {
     }
     private fun sameInstallation(p: GameProfile): Boolean =
         ScheduledJobs.identity(this, p) == sessionScope &&
-            Profiles.all(this).singleOrNull { it.packageName == p.packageName } == p
+            GameAccounts.routable(this,p)
 
     private fun currentPackageMatches(p: GameProfile): Boolean {
         if (!sameInstallation(p)) return false
@@ -329,6 +329,28 @@ class GameAccessibilityService : AccessibilityService() {
         if (node == null) return lastWindowPackage == p.packageName && foregroundSince>=launchStartedAt
         return try { node.packageName?.toString() == p.packageName } finally { node.recycle() }
     }
+    private fun identify(p: GameProfile,frame: LiveFrame,id: Int,retry: () -> Unit): Boolean {
+        return when(GameAccounts.observe(this,p,frame)) {
+            GameAccounts.Gate.READY -> {
+                sessionAccount=GameAccounts.current(this,p).playerId ?: sessionAccount
+                true
+            }
+            GameAccounts.Gate.MISMATCH -> {
+                finish(id)
+                false
+            }
+            GameAccounts.Gate.WAIT -> {
+                // Yield an unverified installation to the rest of the queue.
+                // No attempt to submit credentials or switch the game account.
+                if (frame.time-launchStartedAt>=30_000L) {
+                    Events.record(this,"${p.title} · waiting for visible player ID. Open this player's profile and retry.")
+                    finish(id)
+                } else main.postDelayed({ if (id==generation) retry() },900)
+                false
+            }
+        }
+    }
+
     private fun adapt(p: GameProfile, id: Int) {
         if (id != generation) return
         if (System.currentTimeMillis() >= expiry) {
@@ -374,7 +396,7 @@ class GameAccessibilityService : AccessibilityService() {
         missingFramesSince = 0L
         if (frame.time <= maxOf(lastFrameTime,lastGestureAt)) { main.postDelayed({ adapt(p, id) }, 500); return }
         lastFrameTime = frame.time
-        GameAccounts.observe(this, p, frame)
+        if (!identify(p,frame,id) { adapt(p,id) }) return
         val account = AccountState(this, p)
         if (account.held || account.maintenance(frame.time)) { finish(id); return }
         val previous = lastAction
@@ -432,11 +454,11 @@ class GameAccessibilityService : AccessibilityService() {
             if (noCandidatesSince == 0L) noCandidatesSince = System.currentTimeMillis()
             val now = System.currentTimeMillis()
             val scene = frame.sceneKey()
-            val canInspect = p.adaptive && p.id != 22 && p.id != 26 &&
+            val canInspect = p.adaptive && p.gameId != 22 && p.gameId != 26 &&
                 now - noCandidatesSince > 25_000L &&
                 now - launchStartedAt > 35_000L &&
                 !GameKnowledge.screenUnsafe(frame) &&
-                !ShoujoKaisenResources.needsStructuredResourceDecision(p.id,frame.textValues())
+                !ShoujoKaisenResources.needsStructuredResourceDecision(p.gameId,frame.textValues())
             if (canInspect) {
                 val attempted = exploredScenes.filter { it.startsWith("$scene:") }
                     .map { it.substringAfterLast(':') }.toSet()
@@ -506,9 +528,9 @@ class GameAccessibilityService : AccessibilityService() {
                 main.postDelayed({ scripted(p,index,id) },300)
                 return
             }
-            if (observation != null) GameAccounts.observe(this, p, observation)
-            if(AccountState(this,p).held || observation==null || observation.conflictingCount || observation.texts.any { it.disputed } || TacticalInput.protectedScene(p.id,observation) || observation.texts.isEmpty() || observation.textValues().any(AccountState::unsafe) ||
-                ShoujoKaisenResources.needsStructuredResourceDecision(p.id,observation.textValues())) { finish(id); return }
+            if (observation != null && !identify(p,observation,id) { scripted(p,index,id) }) return
+            if(AccountState(this,p).held || observation==null || observation.conflictingCount || observation.texts.any { it.disputed } || TacticalInput.protectedScene(p.gameId,observation) || observation.texts.isEmpty() || observation.textValues().any(AccountState::unsafe) ||
+                ShoujoKaisenResources.needsStructuredResourceDecision(p.gameId,observation.textValues())) { finish(id); return }
         }
         if (step is GameAction.Wait) {
             main.postDelayed({ scripted(p, index + 1, id) }, step.milliseconds.coerceIn(0, 600000))
@@ -551,7 +573,7 @@ class GameAccessibilityService : AccessibilityService() {
     }
     private fun dispatch(action: LiveInput, done: (Boolean) -> Unit) {
         val target=active
-        if(target==null || AccountState(this,target).held || !AutomationControl.running(this) || !currentPackageMatches(target) ||
+        if(target==null || !GameAccounts.ready(this,target) || AccountState(this,target).held || !AutomationControl.running(this) || !currentPackageMatches(target) ||
             getSystemService(KeyguardManager::class.java)?.isKeyguardLocked != false ||
             (lastFrameTime>0 && lastFrameTime<foregroundSince) ||
             (target.adaptive && System.currentTimeMillis()-lastFrameTime !in 0..3000)) {
