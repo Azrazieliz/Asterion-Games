@@ -37,6 +37,8 @@ Work only on `work/games-native-implementation-20261213`. Fetch this ref before 
 
 - Decimal combat rules can use conditional formulas, curves and explicit rounding alongside native integer calculations. A dependency graph updates only affected values and rolls back failed edits. The discrete-event engine supports paired seeded sensitivity studies, traces, conditional updates and comparison with observations. Ten targeted JVM tests passed including 900 randomized graph updates and 2,048 paired stochastic trials. Editor, Codex integration and device checks follow.
 
+- The MECHANISM domain validates definitions at import and publication. Source-bound simulation receipts preserve the exact definition, parameters, seed and outcome distribution for checked replay. On Linux run `python3 native/build_host.py` then `gradle -PgamesHostTests=true :app:testDebugUnitTest` with the normal Android dependencies configured. Six Android 15 Robolectric tests passed with native SQLite and pinned host Control JNI. They covered v1 migrations, workspace navigation, spatial conflicts, transactional Codex batches, compilation, combat and replay including stale edits and tampered results. This does not verify Android ABI, Keystore or a real device.
+
 ## Open work and continuation
 
 1. Verify native invocation, sensors, power management and authorized gestures on Android. Compare signer fingerprints before any future upgrade.

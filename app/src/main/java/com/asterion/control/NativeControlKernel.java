@@ -17,7 +17,11 @@ import org.json.JSONObject;
 
 public final class NativeControlKernel {
     static {
-        System.loadLibrary("asterion_accel");
+        // The Linux test build of the same kernel is CPU-only. Android
+        // always loads the packaged accelerator before resolving Control.
+        if ("Dalvik".equals(System.getProperty("java.vm.name"))) {
+            System.loadLibrary("asterion_accel");
+        }
         System.loadLibrary("control_intelligence");
     }
 

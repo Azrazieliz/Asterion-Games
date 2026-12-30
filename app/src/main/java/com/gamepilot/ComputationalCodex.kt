@@ -44,7 +44,7 @@ internal object Kernel {
 internal enum class Authority { SOURCE, NORMALIZED, HYPOTHESIS, EMPIRICAL, SIMULATION, STRATEGY, OPINION, DESIGN, IMPLEMENTATION }
 internal enum class Domain {
     EDITION, CHARACTER, SKILL, ITEM, ENCOUNTER, RULE, SYSTEM, WORLD, STORY,
-    ECONOMY, ACTIVITY, EVENT, INTERFACE, EXPERIMENT, TEAM, ANNOUNCEMENT, SCENARIO
+    ECONOMY, ACTIVITY, EVENT, INTERFACE, EXPERIMENT, TEAM, ANNOUNCEMENT, SCENARIO, MECHANISM
 }
 internal data class Edition(val id:Int,val server:String) {
     val game = when(id) { 22,26 -> "ShoujoKaisen"; -1 -> "NoWorld"; else -> "Game$id" }
@@ -87,6 +87,7 @@ internal class GameBook private constructor(val edition:Edition, private val han
 
     fun publish(domain:Domain,authority:Authority,key:String,version:String,source:String,data:JSONObject):Boolean {
         require(key.isNotBlank() && version.isNotBlank() && source.isNotBlank())
+        if(domain==Domain.MECHANISM) ProcessDocument.validate(authority,data)
         val id = name(domain,authority,key)
         val old = if(objects.has(id)) value(id) else null
         val content = obj("edition" to edition.key,"key" to key,"version" to version,
@@ -115,6 +116,7 @@ internal class GameBook private constructor(val edition:Edition, private val han
         for ((domain, authority, key, version, source, data) in records) {
             if (Thread.currentThread().isInterrupted) throw InterruptedException()
             require(authority in CodexTransfer.portable && key.isNotBlank() && version.isNotBlank() && source.isNotBlank())
+            if(domain==Domain.MECHANISM) ProcessDocument.validate(authority,data)
             val id = name(domain, authority, key)
             require(seen.add(id)) { "Duplicate record $key" }
             val existing = read(domain, authority, key)

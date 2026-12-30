@@ -1,4 +1,5 @@
 plugins { id("com.android.application"); id("org.jetbrains.kotlin.android") }
+val hostTests = providers.gradleProperty("gamesHostTests").orNull == "true"
 val ciDebugKey = rootProject.file(".ci-signing/debug.keystore")
 android {
     signingConfigs {
@@ -27,6 +28,20 @@ android {
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
+    sourceSets.named("androidTest") { java.srcDir("src/platformTest/java") }
+    if (hostTests) {
+        sourceSets.named("test") { java.srcDirs("src/hostTest/java", "src/platformTest/java") }
+        testOptions.unitTests.isIncludeAndroidResources = true
+        testOptions.unitTests.all {
+            it.systemProperty("java.library.path", layout.buildDirectory.dir("host-jni").get().asFile)
+            it.inputs.file(layout.buildDirectory.file("host-jni/libcontrol_intelligence.so"))
+            it.systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
+            for (key in listOf("https.proxyHost","https.proxyPort","http.proxyHost","http.proxyPort")) {
+                providers.systemProperty(key).orNull?.let { value -> it.systemProperty(key, value) }
+            }
+            it.maxHeapSize = "2g"
+        }
+    }
 }
 dependencies {
     implementation("org.jsoup:jsoup:1.18.3")
@@ -35,6 +50,7 @@ dependencies {
     implementation("com.google.mlkit:text-recognition-japanese:16.0.1")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20250517")
+    if (hostTests) testImplementation("org.robolectric:robolectric:4.15.1")
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
 }
