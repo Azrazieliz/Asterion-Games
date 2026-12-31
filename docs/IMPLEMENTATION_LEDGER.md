@@ -45,6 +45,8 @@ Work only on `work/games-native-implementation-20261213`. Fetch this ref before 
 
 - Public source polling now discovers same-origin links with crawl policy, revalidation, priority from missing evidence and retry leases. Structured and prose fragments, aliases, artwork references, versions and competing claims feed an edition-indexed outbox. Three held-out extraction tests passed after fixing subject selection. A separate Android 15 host test passed interruption, priority, edits, conflict and withdrawal through native Codex. Publisher independence uses a domain heuristic. Dynamic documents and unsupported languages still need work.
 
+- Research queues measurement tables by patch and schema. Joint nonlinear and conditional search reserves distinct inputs, checks candidates in decimal arithmetic, suggests discriminating observations and retires conflicting lab forecasts. Private pre-action trials and matched idle samples now influence contextual planning. Four unseen mechanic tests and Android 15 host workflows passed source to simulation, evidence UI, conflicting revisions, private learning across reopen, changed outcomes, cross-screen proof and multi-stage replanning. Fits are bounded predictive hypotheses. No causal or real-device result is inferred.
+
 ## Open work and continuation
 
 1. Verify native invocation, sensors, power management and authorized gestures on Android. Compare signer fingerprints before any future upgrade.

@@ -237,6 +237,53 @@ class PursuitActivity:Activity() {
             if(edge.stale) ui.label("Held after a change",c,14,ui.coral)
         }
     }
+    private fun observations(op:JSONObject) {
+        val pin=digest(op.toString())
+        ui.page("Action evidence",op.getString("id"),"Forecasts",::forecasts)
+        ui.label("Measured changes from this account. A forecast needs stable idle readings and a separate validation sample.")
+        ui.work("Opening local trials",task={ Practice(account).use { it.recent(pin) } }) { records ->
+            if(records.isEmpty()) ui.label("No variable effects evaluated yet. Observe the same route under different conditions.")
+            ui.action("Review new observations") {
+                require(GameAccessibilityService.instance?.playing!=true) { "Pause gameplay before running a review." }
+                ui.work("Checking observed effects",task={
+                    Practice(account).use { it.advance(16) { ResearchResources.admit(applicationContext) } }
+                }) { count ->
+                    if(count==0) ui.message("No pending trials or analysis is paused for device conditions")
+                    observations(op)
+                }
+            }
+            for(effect in records) {
+                val report=effect.report
+                val card=ui.card()
+                ui.label(Date(effect.at).toString(),card,13)
+                ui.heading(effect.metric,card)
+                val status=when {
+                    effect.active -> "Available in this context"
+                    report.optString("status")=="CONTRADICTION" -> "The same inputs gave different outcomes"
+                    report.optString("status")=="AMBIGUOUS" -> "Several rules fit"
+                    report.optInt("controls")<report.optInt("observations") -> "Awaiting controlled observations"
+                    else -> "Excluded from current plans"
+                }
+                ui.label(status,card,15,if(effect.active) ui.mint else ui.coral,true)
+                ui.label(report.optInt("observations").toString()+" observed  ·  "+report.optInt("controls")+
+                    " with idle comparison  ·  "+report.optInt("test")+" reserved",card,14)
+                val names=report.optJSONObject("inputs")
+                report.rows("candidates").firstOrNull()?.let { best ->
+                    val translated=Regex("""\bv\d+\b""").replace(best.getString("rule")) { token ->
+                        names?.optString(token.value,token.value)?:token.value
+                    }
+                    ui.label("Predicted change = "+translated,card,16,ui.ink)
+                }
+                if(effect.active) for((name,bound) in effect.limits)
+                    ui.label(name+"   ·   "+bound.minimum+" to "+bound.maximum,card,14)
+                report.optJSONObject("probe")?.let { experiment ->
+                    val key=experiment.optString("variable")
+                    ui.label("Observe variation in "+(names?.optString(key,key)?:key),card,14,ui.mint)
+                }
+            }
+        }
+    }
+
     private fun forecasts() {
         ui.page("Action forecasts",account.game.title,"Targets",::home)
         ui.label("Only confirmed results change your account. Forecasts guide search and never permit spending.")
@@ -247,6 +294,7 @@ class PursuitActivity:Activity() {
             val c=ui.card()
             ui.heading(id,c)
             ui.label("Proof   ·   "+op.getString("proof"),c)
+            ui.action("Observed effects",Style.LINK,c) { observations(op) }
             if(op.optString("mode")=="FARM") {
                 ui.label(op.getLong("yield").toString()+" × "+op.getString("item")+" per "+op.getLong("stamina")+" stamina",c)
                 continue

@@ -58,6 +58,13 @@ internal class WorldEvidence(private val account:AccountState) {
                 document.put(fact,entry)
             }
             account.store.edit().putString(key(op),document.toString()).apply()
+            // Failure to store auxiliary learning must never trigger a
+            // second copy of an already verified interaction.
+            try {
+                Practice(account).use { it.record(digest(op.toString()),screen,at,before,after,idle) }
+            } catch(e:android.database.SQLException) {
+                Events.record(account.context,"Could not retain action evidence · "+e.javaClass.simpleName)
+            }
         }
     }
 
@@ -72,6 +79,16 @@ internal class WorldEvidence(private val account:AccountState) {
     private var lastBaseline=0L
     private val balances=account.read(OBSERVATIONS)
     private val idle=account.read("world.idle")
+    data class Reading(val value:Long,val scene:String,val time:Long)
+    // Only repeated, directly labelled observations from this live session
+    // survive a read-only inspection. A purchase can never use these receipts.
+    private val receipts=mutableMapOf<String,Reading>()
+    fun proof(now:Long):Map<String,Reading> {
+        if(latest?.at!=now) return emptyMap()
+        val onScreen=direct.mapValues { Reading(it.value,currentId?:"current",now) }
+        if(currentId==null || inFlight) return onScreen
+        return receipts.filterValues { now-it.time in 0..45000 }+onScreen
+    }
     private val avoided=mutableMapOf<String,MutableSet<String>>()
     var currentId:String?=null; private set
     var steady:Map<String,Long> = emptyMap(); private set
@@ -81,8 +98,14 @@ internal class WorldEvidence(private val account:AccountState) {
     var changes:Map<String,Long> = emptyMap(); private set
     val inFlight get()=sent!=null
 
-    fun issued(label:String,at:Long) {
-        val scene=currentId?:return
+    fun issued(label:String,at:Long,inspection:Boolean=false) {
+        if(!inspection) receipts.clear()
+        val scene=currentId?:run {
+            previous=null
+            steady=emptyMap()
+            direct=emptyMap()
+            return
+        }
         val normalized=SceneFacts.normalize(label.removePrefix("ocr:"))
         if(!SceneFacts.concept(normalized) || AccountState.unsafe(normalized)) return
         sent=Issued(scene,normalized,at)
@@ -93,7 +116,14 @@ internal class WorldEvidence(private val account:AccountState) {
     }
 
     fun observe(frame:LiveFrame) {
-        if(frame.conflictingCount || frame.transitioning) return
+        if(frame.conflictingCount || frame.transitioning) {
+            if(frame.conflictingCount) receipts.clear()
+            steady=emptyMap()
+            direct=emptyMap()
+            currentId=null
+            previous=null
+            return
+        }
         val view=SceneFacts.from(frame)
         val old=previous
         if(old!=null && view.at<=old.at) return
@@ -105,6 +135,13 @@ internal class WorldEvidence(private val account:AccountState) {
         direct=steady.filterKeys { view.readings.getValue(it).direct }
         currentId=if(id!=null && id==priorId && old!=null && frame.time-old.at in 180..4200) id else null
         if(priorId!=id) firstAt=view.at
+        for(name in view.conflicts) receipts.remove(name)
+        for((name,reading) in view.readings) {
+            if(!reading.direct || receipts[name]?.value!=reading.amount) receipts.remove(name)
+        }
+        if(id!=null && currentId==id) {
+            for((name,n) in direct) receipts[name]=Reading(n,id,view.at)
+        }
         priorId=id
         val updates=mutableMapOf<String,Long>()
         for(name in view.conflicts) {

@@ -106,4 +106,31 @@ class PlatformIntegrationTest: PlatformContract() {
             root.waitForText("Saved results reproduced")
         } finally { activity.pause().stop().destroy() }
     }
+
+    @Test fun researchInquiriesShowTheirEvidenceAndRunFromTheLabControls() {
+        val app=androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext
+        val a=AccountState(app,GameProfile(977,"Synthetic","org.example.vault",7,20,false,emptyList(),editionCode="EU"))
+        val source="https://synthetic.example/vault"
+        val body="<h1>Vaulting</h1><p>Rise = energy * 4</p><table><tr><th>Energy</th><th>Rise</th></tr>"+
+            (1..18).joinToString("") { "<tr><td>"+it+"</td><td>"+(it*4)+"</td></tr>" }+"</table>"
+        ResearchIntake.ingest(a,source,source,body,null,"v1")
+        assertEquals(1,StudyQueue.advance(a,1))
+        val intent=Intent(context,MechanicsActivity::class.java).putExtra("editionId",977).putExtra("editionServer","EU")
+        val activity=Robolectric.buildActivity(MechanicsActivity::class.java,intent).setup()
+        try {
+            val root=activity.get().window.decorView
+            root.waitForText("Research inquiries").performClick()
+            root.waitForText("Vaulting · Rise").performClick()
+            root.waitForText("Reported in the source")
+            root.waitForText("S1  ·  "+source)
+            root.waitForText("Open in laboratory").performClick()
+            root.waitForText("Evidence and alternatives")
+            root.waitForText("Run experiment").performClick()
+            root.waitForText("Vary an input").performClick()
+            shadowOf(ShadowAlertDialog.getLatestAlertDialog()).clickOnItem(0)
+            dialog("6","2","47")
+            root.waitForText("Simulation saved")
+            root.waitForText("Mean difference   20")
+        } finally { activity.pause().stop().destroy() }
+    }
 }

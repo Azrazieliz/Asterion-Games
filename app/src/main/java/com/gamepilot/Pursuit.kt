@@ -64,7 +64,7 @@ internal data class Pursuit(
 internal object PursuitCompiler {
     data class Source(val key:String,val pin:String,val data:JSONObject,val version:String)
     data class Model(val problem:WorldPlanner.Problem,val origins:Map<String,String>,val allowed:Map<String,String>,
-                     val warnings:List<String>,val evidence:Map<String,String>) {
+                     val warnings:List<String>,val evidence:Map<String,String>,val contexts:Map<String,String> = emptyMap()) {
         fun solve(admit:()->Boolean={true}):WorldPlanner.Report {
             val free=Runtime.getRuntime().let { it.maxMemory()-it.totalMemory()+it.freeMemory() }
             val estimate=1600+problem.stock.size*96L+problem.rules.size*48L
@@ -155,6 +155,8 @@ internal object PursuitCompiler {
         val allowed=linkedMapOf<String,String>()
         val operations=a.entries("operation.").associateBy { it.getString("id") }
         val projections=knowledge.associateBy { it.pin }
+        val contexts=linkedMapOf<String,String>()
+        val forecasts=Practice(a).use { it.active() }.groupBy { it.route }
         for((id,op) in operations) stock[Pursuit.key(id)]=if(a.resolved(op,now)) 1 else 0
         for((id,op) in operations) {
             if(!a.available(op,now)) continue
@@ -199,9 +201,26 @@ internal object PursuitCompiler {
                 }
                 else -> {
                     val learned=WorldEvidence.learned(a,op)
-                    val outputs=learned.associate { it.fact to it.value }+earned
-                    origins[id]=if(learned.isEmpty()) "Verified outcome required" else "Action versus idle observations"
-                    WorldPlanner.Rule(id,dependencies,produce=outputs,limit=1,reliability=if(learned.isEmpty()) 1.0 else .7)
+                    val applicable=forecasts[digest(op.toString())].orEmpty().filter {
+                        it.projected(stock)?.let { n -> n>stock.getValue(it.metric) }==true
+                    }
+                    val scene=applicable.map { it.scene }.distinct().singleOrNull()
+                    val effects=applicable.filter { it.scene==scene }
+                    val changes=effects.associate { it.metric to it.expression() }
+                    val ranges=effects.flatMap { it.limits.entries }.groupBy({it.key},{it.value}).mapValues { (_,bounds) ->
+                        WorldPlanner.Range(bounds.maxOf { it.minimum },bounds.minOf { it.maximum })
+                    }
+                    val outputs=(learned.associate { it.fact to it.value }-changes.keys)+earned
+                    origins[id]=when {
+                        scene!=null -> {
+                            contexts[id]=scene
+                            "Fitted pre-action measurements · "+effects.minOf { it.report.getInt("test") }+" reserved observations"
+                        }
+                        learned.isEmpty() -> "Verified outcome required"
+                        else -> "Action versus idle observations"
+                    }
+                    WorldPlanner.Rule(id,dependencies+ranges,produce=outputs,assign=changes,limit=1,
+                        reliability=if(effects.isNotEmpty()) .8 else if(learned.isEmpty()) 1.0 else .7)
                 }
             }
             val event=if(type=="EVENTS") a.event(op.getString("event")) else null
@@ -222,6 +241,6 @@ internal object PursuitCompiler {
         }
         val p=WorldPlanner.Problem(stock,pursuit.goals,rules,reserves,capacities,pursuit.recovery,
             start=now,waitingCostPerMs=.00001)
-        return Model(p,origins,allowed,warnings,evidence)
+        return Model(p,origins,allowed,warnings,evidence,contexts)
     }
 }

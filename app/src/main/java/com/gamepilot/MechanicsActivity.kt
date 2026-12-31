@@ -20,6 +20,7 @@ class MechanicsActivity:Activity() {
     private var query=""
     private val drafts by lazy { getSharedPreferences("laboratory.drafts.v1",MODE_PRIVATE) }
     private val editor by lazy { ProcessEditor(ui,{ model },::change,::design) }
+    private val inquiries by lazy { InquiryPage(ui,edition,::library,::open) }
     private val reports by lazy { ProcessReports(ui,edition,::library) }
     private fun blank()=ProcessModel(ProcessModel.Clock.TURN,1,emptyMap(),emptyMap(),emptyList(),"")
 
@@ -36,6 +37,7 @@ class MechanicsActivity:Activity() {
             savedInstanceState!=null && savedInstanceState.containsKey("key") -> open(savedInstanceState.getString("key")!!,
                 Authority.valueOf(savedInstanceState.getString("layer")!!))
             key!=null && layer in ProcessDocument.layers -> open(key,requireNotNull(layer))
+            intent.getBooleanExtra("inquiries",false) -> inquiries.list()
             else -> library()
         }
     }
@@ -65,6 +67,7 @@ class MechanicsActivity:Activity() {
             }
         }
         ui.action("Saved experiments",Style.SECONDARY,click={ history(0) })
+        ui.action("Research inquiries",Style.SECONDARY,click=inquiries::list)
         ui.heading("Model library")
         ui.action(if(query.isEmpty()) "Search models" else "Search  ·  $query",Style.LINK) {
             val form=ui.Sheet("Find models")
@@ -105,7 +108,7 @@ class MechanicsActivity:Activity() {
     private fun open(key:String,layer:Authority) {
         ui.page("Opening model",edition.server,"Models",::library)
         ui.work("Reading definition",task={ GameBook.use(applicationContext,edition) { ProcessDocument.read(it,key,layer) } }) {
-            name=it.key
+            name=it.title
             source=it
             model=it.model
             dirty=false
@@ -145,6 +148,9 @@ class MechanicsActivity:Activity() {
         ui.page(name,if(dirty) "DRAFT" else edition.server,"Models",::library)
         val previous=source
         if(previous!=null) ui.label(previous.layer.name+"  ·  "+previous.origin+"  ·  "+previous.version)
+        if(!dirty) previous?.inquiry?.let { question ->
+            ui.action("Evidence and alternatives",Style.LINK) { inquiries.detail(question,::design) }
+        }
         if(previous!=null && previous.layer!=Authority.DESIGN && !dirty)
             ui.label("Your changes will be saved as a separate design.",color=ui.mint)
         if(!dirty && drafts.contains(edition.key)) {

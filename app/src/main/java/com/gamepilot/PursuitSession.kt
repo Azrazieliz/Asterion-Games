@@ -49,10 +49,12 @@ internal class PursuitSession(
         val outstanding=pending.filter { account.store.contains("awaiting."+it.getString("id")) }
         if(outstanding.size>1) return Decision.Stop("Multiple unsettled actions need review")
         if(outstanding.size==1) return Decision.Use(outstanding.single())
-        if(request.confirmed(world.direct,now)) {
-            val proof=obj("at" to now,"revision" to revision,"measurements" to JSONObject(world.direct.filterKeys { fact ->
-                request.goals.any { it.fact==fact }
-            }),"evidence" to "Two live observations")
+        val observations=world.proof(now).filterKeys { fact -> request.goals.any { it.fact==fact } }
+        val measured=observations.mapValues { it.value.value }
+        if(request.confirmed(measured,now)) {
+            val proof=obj("at" to now,"revision" to revision,"measurements" to JSONObject(measured),
+                "witnesses" to JSONObject(observations.mapValues { (_,r) -> obj("at" to r.time,"scene" to r.scene) }),
+                "evidence" to "Repeated live readings with no intervening operational action")
             check(account.store.edit().putString("pursuit.outcome",proof.toString())
                 .putString("pursuit.history.$now",proof.toString()).commit())
             completedAt=now
@@ -95,7 +97,7 @@ internal class PursuitSession(
         val step=plan?.steps?.firstOrNull()
         if(step==null) {
             if(waitingSince==0L) waitingSince=now
-            val missing=if(plan!=null) request.goals.map { it.fact }.filter { it !in world.direct }.toSet()
+            val missing=if(plan!=null) request.goals.map { it.fact }.filter { it !in measured }.toSet()
                 else projection.report.gaps.map { it.fact }.filter(Pursuit::valid).toSet()
             val reason=if(plan!=null) "Verify target balances on screen" else
                 "Missing observations or approved sources for "+missing.ifEmpty { request.goals.map { it.fact }.toSet() }.take(4).joinToString()
@@ -129,6 +131,9 @@ internal class PursuitSession(
         if(first.rule!=op.getString("id") || forecast.model.allowed[first.rule]!=digest(op.toString())) return false
         val rule=forecast.model.problem.rules.single { it.id==first.rule }
         if(now !in rule.opens until rule.closes || !account.available(op,now)) return false
+        forecast.model.contexts[first.rule]?.let { expected ->
+            if(expected!=world.currentId) { status("Recheck the observed action context"); return false }
+        }
         val visible=world.direct
         for((fact,quantity) in first.before) {
             if(fact.startsWith("#done/")) continue

@@ -44,6 +44,8 @@ class ResearchJob:JobService() {
                             return@runCatching
                         }
                         ResearchIntake.publish(account) { ResearchResources.admit(this) }
+                        Practice(account).use { practice -> practice.advance { ResearchResources.admit(this) } }
+                        StudyQueue.advance(account) { ResearchResources.admit(this) }
                         if(account.store.all.keys.any { it.startsWith("bulletin.") })
                             GameBook.use(this,account.edition) { BulletinReader.publish(account,it) }
                         if(account.store.all.keys.any { it.startsWith("proof.") })

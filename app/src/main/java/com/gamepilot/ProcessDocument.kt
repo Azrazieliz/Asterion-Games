@@ -51,12 +51,15 @@ internal object ProcessDocument {
         ProcessEngine(decode(data))
     }
 
-    data class Source(val key:String,val layer:Authority,val pin:String,val version:String,val origin:String,val model:ProcessModel)
+    data class Source(val key:String,val layer:Authority,val pin:String,val version:String,val origin:String,val model:ProcessModel,
+                      val inquiry:String?=null,val title:String=key)
     fun read(book:GameBook,key:String,layer:Authority):Source {
         require(layer in layers)
         val page=requireNotNull(book.read(Domain.MECHANISM,layer,key)) { "This model is no longer available" }
+        val data=page.getJSONObject("data")
+        require(!data.optBoolean("archived")) { "The evidence for this model has changed. Check the latest inquiry." }
         return Source(key,layer,page.text("fingerprint"),page.text("version"),page.text("source"),
-            decode(page.getJSONObject("data")))
+            decode(data),data.optString("inquiry").ifBlank { null },data.optString("name",key).ifBlank { key })
     }
 
     /** Editing a sourced or experimental assertion always creates a design.

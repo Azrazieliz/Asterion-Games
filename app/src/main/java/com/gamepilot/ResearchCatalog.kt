@@ -8,7 +8,7 @@ import org.json.JSONObject
  * durable outbox. A crash between SQLite and native publication replays the
  * same revision instead of losing or double counting it. */
 internal class ResearchCatalog(private val account:AccountState):
-    SQLiteOpenHelper(account.context,"codex_evidence.db",null,1) {
+    SQLiteOpenHelper(account.context,"codex_evidence.db",null,2) {
     private val edition=account.edition.key
     init { setWriteAheadLoggingEnabled(true) }
     override fun onCreate(db:SQLiteDatabase) {
@@ -27,9 +27,11 @@ internal class ResearchCatalog(private val account:AccountState):
         db.execSQL("""CREATE TABLE question(edition TEXT,entity TEXT,subject TEXT,request TEXT,priority INTEGER,version TEXT,
             PRIMARY KEY(edition,entity,request))""")
         db.execSQL("CREATE INDEX urgency ON question(edition,priority)")
+        StudyQueue.create(db)
     }
     override fun onUpgrade(db:SQLiteDatabase,oldVersion:Int,newVersion:Int) {
-        error("Unsupported evidence database change from $oldVersion to $newVersion")
+        require(oldVersion==1 && newVersion==2)
+        StudyQueue.create(db)
     }
 
     data class Work(val root:String,val url:String,val parent:String,val depth:Int,val tag:String,val pin:String,val attempts:Int)
@@ -80,6 +82,7 @@ internal class ResearchCatalog(private val account:AccountState):
         db.execSQL("INSERT OR REPLACE INTO dirty(edition,entity) VALUES(?,?)",arrayOf(edition,id))
     }
     private fun retire(db:SQLiteDatabase,root:String,address:String?) {
+        StudyQueue(db,account.edition).retire(root,address)
         val where="edition=? AND root=? AND live=1"+if(address==null) "" else " AND url=?"
         val args=if(address==null) arrayOf(edition,root) else arrayOf(edition,root,address)
         val changed=db.rawQuery("SELECT DISTINCT entity FROM evidence WHERE $where",args).use { c ->
@@ -102,12 +105,13 @@ internal class ResearchCatalog(private val account:AccountState):
     /** Evidence and discovered links become visible together. Raw evidence
      * remains available after withdrawal. Only current revisions are merged. */
     fun accept(root:String,address:String,pin:String,sources:List<EvidenceGraph.Source>,links:List<ResearchExtract.Link>,
-               parent:Work?,tag:String,now:Long,priorities:List<String>) {
+               parent:Work?,tag:String,now:Long,priorities:List<String>,sheets:List<MechanicEvidence.Sheet> = emptyList()) {
         require(sources.all { it.root==root && it.address==address && it.pin==pin })
         val depth=parent?.depth?:0
         val topics=priorities.map(EvidenceGraph::canonical).filter { it.length>=2 }.distinct().take(80)
         transaction { db ->
             retire(db,root,address)
+            StudyQueue(db,account.edition).append(root,address,pin,sheets,topics)
             val linked=linkedSetOf<String>()
             for(s in sources) {
                 if(Thread.currentThread().isInterrupted) throw InterruptedException()

@@ -404,6 +404,10 @@ class GamesWorkspace:Activity() {
         toggle("Observe repeated in-game announcement text",a.store.getBoolean("bulletins",false)) {
             a.store.edit().putBoolean("bulletins",it).commit()
         }
+        button("Investigate measured mechanics") {
+            startActivity(Intent(this,MechanicsActivity::class.java).putExtra("editionId",a.edition.id)
+                .putExtra("editionServer",a.edition.server).putExtra("inquiries",true))
+        }
         button("Research queue and unresolved questions") {
             work({ ResearchCatalog(a).use { it.progress() to it.questions() } }) { (progress,gaps) ->
                 text("Source coverage",true)

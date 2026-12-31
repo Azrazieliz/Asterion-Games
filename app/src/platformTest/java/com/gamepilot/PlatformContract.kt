@@ -270,4 +270,117 @@ abstract class PlatformContract {
         ResearchIntake.publish(account){true}
         assertTrue(report().getBoolean("archived"))
     }
+
+    @Test fun inferredMechanicFlowsFromAnUnfamiliarTableToSimulationAndIsWithdrawnOnConflict() {
+        val game=GameProfile(959,"Synthetic","org.example.river",7,20,false,emptyList(),editionCode="EU")
+        Profiles.save(context,listOf(game))
+        val a=AccountState(context,game)
+        val root="https://weave.example/storm"
+        val source="""<main><h1>Gyres</h1><p>Patch 4.6</p>
+            <p>Charge = turns × turns + 2 × twist</p><table>
+            <tr><th>Turns</th><th>Twist</th><th>Charge</th><th>Tier</th></tr>"""+
+            (1..10).joinToString("") { x -> (0..5).joinToString("") { y ->
+                "<tr><td>"+x+"</td><td>"+y+"</td><td>"+(x*x+2*y)+"</td><td>"+(x+100)+"</td></tr>"
+            } }+"</table></main>"
+        ResearchIntake.ingest(a,root,root,source,null,"v1")
+        assertEquals(0,StudyQueue.advance(a,1){false})
+        assertEquals(3,ResearchCatalog(a).use { StudyQueue(it.readableDatabase,a.edition).pending() })
+        assertEquals(1,StudyQueue.advance(a,1))
+        val key=GameBook.use(context,a.edition) { book ->
+            val inquiry=StudyQueue.queries(book).single()
+            val data=inquiry.getJSONObject("data")
+            assertEquals("charge",data.getString("target"))
+            assertTrue(data.rows("candidates").first().getBoolean("reported"))
+            assertFalse(data.getJSONObject("columns").has("tier"))
+            assertEquals(15,data.getInt("test"))
+            val k=data.getString("model")
+            val model=ProcessDocument.read(book,k,Authority.HYPOTHESIS).model
+            val reality=ProcessEngine(model).run(93,mapOf("turns" to 19.toBigDecimal(),"twist" to 7.toBigDecimal()))
+            assertEquals(375,reality.score.intValueExact())
+            assertNull(book.read(Domain.MECHANISM,Authority.NORMALIZED,k))
+            k
+        }
+        val contrary="https://independent.example.org/storm"
+        ResearchIntake.ingest(a,contrary,contrary,source.replace("<td>1</td><td>101","<td>22</td><td>101"),null,"v2")
+        StudyQueue.advance(a,1)
+        GameBook.use(context,a.edition) { book ->
+            val now=book.read(Domain.EXPERIMENT,Authority.HYPOTHESIS,key)!!.getJSONObject("data")
+            assertEquals("CONTRADICTION",now.getString("status"))
+            assertFalse(now.has("model"))
+            assertTrue(runCatching { ProcessDocument.read(book,key,Authority.HYPOTHESIS) }.isFailure)
+        }
+        ResearchCatalog(a).use { it.stop(contrary) }
+        StudyQueue.advance(a,1)
+        GameBook.use(context,a.edition) { book ->
+            assertEquals("charge",ProcessDocument.read(book,key,Authority.HYPOTHESIS).model.metric)
+        }
+    }
+
+    @Test fun liveProofCrossesReadOnlyPanelsButExpiresOnAnActionOrAConflictingCounter() {
+        val game=GameProfile(980,"Synthetic","org.example.orb",7,20,false,emptyList())
+        val account=AccountState(context,game)
+        val world=WorldEvidence(account)
+        var at=System.currentTimeMillis()
+        fun show(vararg labels:String) {
+            repeat(2) {
+                at+=700
+                val lines=labels.mapIndexed { i,text -> SeenText(text,Rect(20,40+45*i,190,69+45*i)) }
+                world.observe(LiveFrame(at,400,700,IntArray(96),lines))
+            }
+        }
+        show("Piazza","Mica: 9","Guide")
+        world.issued("Guide",at,true)
+        show("Grotto","Opal: 7","Details")
+        assertEquals(setOf("mica","opal"),world.proof(at).keys)
+        world.issued("Collect",at)
+        show("Piazza","Mica: 9","Guide")
+        assertEquals(setOf("mica"),world.proof(at).keys)
+        show("Piazza","Mica: 10","Mica: 9","Guide")
+        assertFalse("mica" in world.proof(at))
+        show("Piazza","Mica: 9","Guide")
+        at+=46000
+        show("Grotto","Opal: 7","Details")
+        assertEquals(setOf("opal"),world.proof(at).keys)
+    }
+
+    @Test fun privateActionTrialsChangePlanningAndRegressionRemovesTheForecast() {
+        val game=GameProfile(961,"Synthetic","org.example.pulse",7,20,false,emptyList())
+        val a=AccountState(context,game)
+        val op=obj("id" to "Echo","cycle" to "daily","mode" to "DAILIES","proof" to "Resonant",
+            "steps" to JSONArray().put(obj("screen" to "Air","action" to "Echo","after" to "Resonant","final" to true)))
+        a.authorize(op)
+        val pin=digest(op.toString())
+        val quest=Pursuit(listOf(WorldPlanner.Goal("vapor",WorldPlanner.Range(30))))
+        val now=System.currentTimeMillis()
+        val fresh=mapOf("vapor" to 0L,"load" to 5L)
+        fun compile()=PursuitCompiler.compile(AccountState(context,game),quest,now,emptyList(),fresh,true)
+        assertNull(compile().solve().plan)
+        val idle=obj("vapor" to obj("samples" to JSONArray((1..4).map { offset ->
+            obj("screen" to "S1","idle" to true,"delta" to 0,"at" to now-3000-offset)
+        })))
+        Practice(a).use { memory ->
+            for(i in 0..28) memory.record(pin,"S1",now-2100+i,obj("load" to i,"vapor" to 0),
+                obj("load" to i,"vapor" to (i*i+5)),idle)
+        }
+        Practice(AccountState(context,game)).use {
+            assertEquals(1,it.advance())
+            assertEquals(30L,it.active().single().projected(fresh))
+            assertNull(it.active().single().projected(fresh+("load" to 45L)))
+        }
+        val model=compile()
+        assertEquals("S1",model.contexts["Echo"])
+        assertEquals(30L,model.solve().plan!!.result["vapor"])
+        Practice(AccountState(context,game.copy(packageName="org.example.separate"))).use { assertTrue(it.active().isEmpty()) }
+        Practice(a).use {
+            it.record(pin,"S1",now,obj("load" to 5,"vapor" to 0),obj("load" to 5,"vapor" to 7),idle)
+            assertTrue(it.active().isEmpty())
+            it.advance()
+            assertEquals("CONTRADICTION",it.recent(pin).first().report.getString("status"))
+        }
+        assertNull(compile().solve().plan)
+        GameBook.use(context,a.edition) { book ->
+            assertFalse(StudyQueue.queries(book).any())
+            assertFalse(book.list(Domain.MECHANISM,Authority.HYPOTHESIS).any())
+        }
+    }
 }

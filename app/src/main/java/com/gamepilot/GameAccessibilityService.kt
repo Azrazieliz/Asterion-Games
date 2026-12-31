@@ -471,7 +471,7 @@ class GameAccessibilityService : AccessibilityService() {
                             dispatch(GameAction.Tap(inspect.x,inspect.y)) { worked ->
                                 if(id!=generation) return@dispatch
                                 isDispatching=false
-                                if(worked) world?.issued(inspect.label,lastGestureAt)
+                                if(worked) world?.issued(inspect.label,lastGestureAt,inspection=true)
                                 main.postDelayed({ adapt(p,id) },800)
                             }
                         }
@@ -552,7 +552,7 @@ class GameAccessibilityService : AccessibilityService() {
                     dispatch(GameAction.Tap(inspect.x,inspect.y)) { worked ->
                         isDispatching = false
                         if (id != generation) return@dispatch
-                        if(worked) world?.issued(inspect.label,lastGestureAt)
+                        if(worked) world?.issued(inspect.label,lastGestureAt,inspection=true)
                         EpisodeJournal(this).use { it.record(p.id, "exploration",
                             if(worked) "READ_ONLY_INSPECTION" else "INSPECTION_FAILED",
                             frame, inspect.label,

@@ -56,7 +56,8 @@ internal object ResearchIntake {
         ResearchCatalog(a).use { catalog ->
             val priorities=topics(a,catalog)
             if(work==null && priorities.isNotEmpty()) catalog.prioritize(priorities)
-            catalog.accept(root,address,pin,fragments,page.links,work,etag,System.currentTimeMillis(),priorities)
+            catalog.accept(root,address,pin,fragments,page.links,work,etag,System.currentTimeMillis(),priorities,
+                MechanicEvidence.collect(page))
         }
         return page
     }
