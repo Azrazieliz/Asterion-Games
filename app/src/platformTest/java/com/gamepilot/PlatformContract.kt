@@ -224,4 +224,50 @@ abstract class PlatformContract {
             assertFalse(Pursuit.active(AccountState(context,game.copy(packageName="org.example.another"))))
         } finally { controller.close(); executor.shutdownNow() }
     }
+
+    @Test fun automaticResearchRetiresChangedEvidenceAcrossReopenAndResumesCrawl() {
+        val game=GameProfile(949,"Synthetic","org.example.vessel",7,20,false,emptyList(),editionCode="EU")
+        Profiles.save(context,listOf(game))
+        val account=AccountState(context,game)
+        val root="https://one.example/wiki"
+        val other="https://another.test/site"
+        val html="""<main><h1>Characters</h1><p>Patch 8.4</p>
+            <table><tr><th>Name</th><th>Flux</th></tr><tr><td>Oriel</td><td>12</td></tr></table>
+            <a href="/wind">Wind</a><a href="/amber">Amber</a></main>"""
+        fun report()=GameBook.use(context,account.edition) { book ->
+            book.list(Domain.CHARACTER,Authority.NORMALIZED).single().getJSONObject("data")
+        }
+        ResearchIntake.ingest(account,root,root,html,null,"e1")
+        ResearchIntake.ingest(account,other,other,html+" ",null,"e2")
+        assertEquals(0,ResearchIntake.publish(account){false})
+        assertEquals(1L,ResearchCatalog(account).use { it.progress().waiting })
+        assertEquals(1,ResearchIntake.publish(account){true})
+        assertEquals(12,report().getJSONObject("properties").getInt("flux"))
+        val now=System.currentTimeMillis()
+        ResearchCatalog(account).use {
+            it.prioritize(listOf("wind"))
+            assertEquals("https://one.example/wind",it.next(root,now)!!.url)
+            assertTrue(it.questions().isEmpty())
+        }
+        ResearchCatalog(account).use {
+            assertEquals("https://one.example/amber",it.next(root,now)!!.url)
+            assertNull(it.next(root,now))
+            assertEquals("https://one.example/wind",it.next(root,now+180001)!!.url)
+        }
+        ResearchIntake.ingest(account,other,other,html.replace(">12<",">13<"),null,"e3")
+        ResearchIntake.publish(account){true}
+        assertFalse(report().getJSONObject("properties").has("flux"))
+        assertEquals(listOf("flux"),report().words("conflicts"))
+        assertEquals(2,report().rows("references").size)
+        ResearchCatalog(account).use {
+            assertTrue(it.questions().single().request.contains("conflicting"))
+            it.stop(other)
+        }
+        ResearchIntake.publish(account){true}
+        assertTrue(report().words("conflicts").isEmpty())
+        assertFalse(report().getJSONObject("properties").has("flux"))
+        ResearchCatalog(account).use { it.stop(root) }
+        ResearchIntake.publish(account){true}
+        assertTrue(report().getBoolean("archived"))
+    }
 }

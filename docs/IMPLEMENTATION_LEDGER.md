@@ -43,6 +43,8 @@ Work only on `work/games-native-implementation-20261213`. Fetch this ref before 
 
 - Live scene geometry, counter pairing, countdown detection and persistent transition evidence now feed route selection. Target strategy composes approved operations with quantities, expressions, recovery, deadlines and limits. It checks consumption against live measurements, holds unproven results and can defer with an alarm. Four held-out JVM scenarios and an Android 15 host session passed, including large anonymous chains, a changed yield, alternate navigation, shifted controls, replanning and repeated proof. Graphical layout alone cannot authorize an unknown action. Search remains resource bounded. Single-screen live confirmation, projection coverage and cross-screen discovery need extension. Android 11 guest testing remains separate.
 
+- Public source polling now discovers same-origin links with crawl policy, revalidation, priority from missing evidence and retry leases. Structured and prose fragments, aliases, artwork references, versions and competing claims feed an edition-indexed outbox. Three held-out extraction tests passed after fixing subject selection. A separate Android 15 host test passed interruption, priority, edits, conflict and withdrawal through native Codex. Publisher independence uses a domain heuristic. Dynamic documents and unsupported languages still need work.
+
 ## Open work and continuation
 
 1. Verify native invocation, sensors, power management and authorized gestures on Android. Compare signer fingerprints before any future upgrade.

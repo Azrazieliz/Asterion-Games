@@ -44,6 +44,7 @@ internal class OfficialAcquisition(private val account:AccountState) {
             con.connectTimeout=12000
             con.readTimeout=16000
             con.useCaches=false
+            if(!x) con.setRequestProperty("User-Agent","AsterionGames/1.0")
             if(!etag.isNullOrBlank()) con.setRequestProperty("If-None-Match",etag)
             if(x) {
                 require(u.host=="api.x.com" && u.port==-1)
@@ -85,9 +86,8 @@ internal class OfficialAcquisition(private val account:AccountState) {
             registryKey=key
             val address=s.getString("address")
             try {
-                GameBook.use(c,edition) { book ->
-                    if(address.startsWith("@")) timeline(book,s,admit) else website(book,s,admit)
-                }
+                if(address.startsWith("@")) GameBook.use(c,edition) { book -> timeline(book,s,admit) }
+                else websiteSource(s,admit)
                 s.put("status","Acquired").put("failures",0).put("last",System.currentTimeMillis())
                     .put("next",System.currentTimeMillis()+if(s.has("page")) 60000L else 900000L)
             } catch(e:InterruptedException) { return }
@@ -99,6 +99,8 @@ internal class OfficialAcquisition(private val account:AccountState) {
             }
             if(prefs.contains(key)) prefs.edit().putString(key,s.toString()).commit()
         }
+        if(admit()) crawl(admit)
+        if(admit()) ResearchIntake.publish(account,admit)
     }
     private fun timeline(book:GameBook,s:JSONObject,admit:()->Boolean) {
         val handle=s.getString("address").drop(1)
@@ -132,10 +134,95 @@ internal class OfficialAcquisition(private val account:AccountState) {
             if(s.has("watermark")) s.put("cursor",s.remove("watermark"))
         }
     }
-    private fun website(book:GameBook,s:JSONObject,admit:()->Boolean) {
+    private fun crawl(admit:()->Boolean) {
+        ResearchCatalog(account).use { catalog ->
+            val registered=prefs.all.filterKeys { it.startsWith("source.") }.values.map { JSONObject(it as String) }
+            for(source in registered) {
+                if(!admit()) return
+                val root=source.getString("address")
+                if(!root.startsWith("https://") || source.optString("edition")!=edition.key) continue
+                val now=System.currentTimeMillis()
+                val url=URL(root)
+                val origin="https://"+url.authority
+                val key="crawl."+digest(origin)
+                val state=JSONObject(prefs.getString(key,"{}")!!)
+                if(state.optLong("next")>now) continue
+                val work=catalog.next(root,now)?:continue
+                try {
+                    if(state.optLong("expires")<=now) {
+                        val rules=try {
+                            read("$origin/robots.txt",limit=512*1024)?.first?.toString(Charsets.UTF_8).orEmpty()
+                        } catch(e:Delay) {
+                            if(e.status==404 || e.status==410) "" else throw e
+                        }
+                        state.put("rules",rules).put("expires",now+86400000L)
+                        val policy=CrawlPolicy(rules)
+                        if(policy.delaySeconds>0) {
+                            val retry=now+policy.delaySeconds*1000
+                            state.put("next",retry)
+                            catalog.unchanged(work,retry)
+                            continue
+                        }
+                    }
+                    val policy=CrawlPolicy(state.optString("rules"))
+                    if(!policy.permits(work.url)) {
+                        catalog.retry(work,"Restricted by site policy",now+86400000L)
+                        continue
+                    }
+                    state.put("next",now+maxOf(5000L,policy.delaySeconds*1000))
+                    if(!admit()) throw InterruptedException()
+                    val response=read(work.url,etag=work.tag)
+                    if(response==null) { catalog.unchanged(work,now+86400000L); continue }
+                    val body=response.first.toString(Charsets.UTF_8).trim()
+                    if(body.isBlank() || body.take(256).any { it=='\u0000' }) error("Unsupported document")
+                    if(digest(body)==work.pin) { catalog.unchanged(work,now+86400000L); continue }
+                    if(!prefs.contains("source."+digest(root))) continue
+                    ResearchIntake.ingest(account,root,work.url,body,work,response.second,{ image ->
+                        if(policy.delaySeconds!=0L || !policy.permits(image) || !admit()) null
+                        else read(image,limit=12*1024*1024)?.first
+                    },admit)
+                    if(!prefs.contains("source."+digest(root))) catalog.stop(root)
+                } catch(e:InterruptedException) {
+                    catalog.unchanged(work,now+60000L)
+                    throw e
+                } catch(e:Exception) {
+                    val delay=60000L shl work.attempts.coerceAtMost(9)
+                    val due=maxOf(now+delay,(e as? Delay)?.until?:0)
+                    state.put("next",due)
+                    catalog.retry(work,e.message?:e.javaClass.simpleName,due)
+                } finally { prefs.edit().putString(key,state.toString()).apply() }
+            }
+        }
+    }
+
+    private fun websiteSource(s:JSONObject,admit:()->Boolean) {
         val address=s.getString("address")
         val response=read(address,etag=s.optString("etag"))?:return
-        val body=String(response.first).trim()
+        val body=response.first.toString(Charsets.UTF_8).trim()
+        val fingerprint=digest(body)
+        if(fingerprint==s.optString("lastDigest")) {
+            s.put("etag",response.second)
+            return
+        }
+        val feed=if(body.startsWith("{")) ResearchJson.parse(body) as JSONObject else null
+        val knownFeed=feed?.has("edition")==true && feed.has("records")
+        val news=body.contains("<rss",true) || body.contains("<feed",true)
+        if(!news && !knownFeed) {
+            require(feed?.optString("edition").isNullOrEmpty() || feed?.optString("edition")==edition.key) {
+                "This source declares a different edition"
+            }
+            val page=ResearchIntake.ingest(account,address,address,body,null,response.second,admit=admit)
+            s.put("extracted",page.claims.size).put("linked",page.links.size).put("language",page.language)
+            if(body.startsWith("<")) {
+                val text=AnnouncementDiscovery.links(account,body,address)
+                if(text.isNotBlank()) GameBook.use(c,edition) { book -> ingest(book,address,text,"",address) }
+            }
+        } else GameBook.use(c,edition) { book -> website(book,s,admit,body) }
+        s.put("etag",response.second).put("lastDigest",fingerprint)
+    }
+
+    private fun website(book:GameBook,s:JSONObject,admit:()->Boolean,body:String) {
+        val address=s.getString("address")
         when {
             body.startsWith("{") -> {
                 val feed=JSONObject(body)
@@ -149,6 +236,12 @@ internal class OfficialAcquisition(private val account:AccountState) {
                     val payload=row.getJSONObject("data")
                     if(domain==Domain.ANNOUNCEMENT) ingest(book,"$address#$key",payload.getString("text"),
                         payload.optString("published"),address)
+                    if(domain==Domain.MECHANISM) {
+                        ProcessDocument.validate(Authority.HYPOTHESIS,payload)
+                        book.publish(Domain.RULE,Authority.SOURCE,"$address#$key",version,address,payload)
+                        book.publish(domain,Authority.HYPOTHESIS,"$address#$key",version,address,payload)
+                        continue
+                    }
                     book.publish(domain,Authority.SOURCE,"$address#$key",version,address,payload)
                     if(domain==Domain.CHARACTER) {
                         val art=payload.optString("artwork")
@@ -156,17 +249,7 @@ internal class OfficialAcquisition(private val account:AccountState) {
                             val url=URL(URL(address),art)
                             require(url.host==URL(address).host && url.port==URL(address).port)
                             val image=requireNotNull(read(url.toString(),limit=12*1024*1024)).first
-                            val options=android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds=true }
-                            android.graphics.BitmapFactory.decodeByteArray(image,0,image.size,options)
-                            require(options.outWidth>0 && options.outHeight>0)
-                            val file=File(c.filesDir,"art/"+digest(edition.key+address+key+version+digest(Base64.encodeToString(image,Base64.NO_WRAP))))
-                            file.parentFile!!.mkdirs()
-                            if(!file.exists()) {
-                                val tmp=File.createTempFile("art",".tmp",file.parentFile)
-                                tmp.writeBytes(image)
-                                check(tmp.renameTo(file))
-                            }
-                            payload.put("localArt",file.name)
+                            payload.put("localArt",ResearchIntake.publicArt(account,image))
                         } else payload.remove("localArt")
                         payload.put("complete",payload.optBoolean("complete") && payload.rows("skills").isNotEmpty()
                             && payload.has("stats") && payload.words("unresolved").isEmpty())
@@ -196,7 +279,6 @@ internal class OfficialAcquisition(private val account:AccountState) {
             }
             else -> ingest(book,address,AnnouncementDiscovery.links(account,body,address),"",address)
         }
-        s.put("etag",response.second)
     }
     private fun plain(html:String)=Html.fromHtml(html,Html.FROM_HTML_MODE_COMPACT).toString().trim()
     private fun ingest(book:GameBook,identity:String,text:String,published:String,url:String) {

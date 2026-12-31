@@ -404,6 +404,18 @@ class GamesWorkspace:Activity() {
         toggle("Observe repeated in-game announcement text",a.store.getBoolean("bulletins",false)) {
             a.store.edit().putBoolean("bulletins",it).commit()
         }
+        button("Research queue and unresolved questions") {
+            work({ ResearchCatalog(a).use { it.progress() to it.questions() } }) { (progress,gaps) ->
+                text("Source coverage",true)
+                text(progress.completed.toString()+" linked documents  ·  "+progress.pending+" queued  ·  "+progress.failures+" retrying")
+                text(progress.fragments.toString()+" active source fragments  ·  "+progress.waiting+" entities awaiting reconciliation")
+                if(gaps.isEmpty()) text("No unresolved fields identified in indexed sources")
+                for((subject,questions) in gaps.groupBy { it.subject }) {
+                    text(subject,true)
+                    text(questions.joinToString("\n") { it.request+"  ·  "+it.version })
+                }
+            }
+        }
         button("Inspect captured announcement evidence") { browse(Domain.ANNOUNCEMENT) }
         a.news.all.filterKeys { it.startsWith("candidate.") }.values.forEach { raw ->
             val candidate=JSONObject(raw as String)
@@ -416,7 +428,14 @@ class GamesWorkspace:Activity() {
             val row=JSONObject(value as String)
             text(row.getString("address")+" · "+row.getString("status"))
             if(row.has("next")) text("Next eligible poll · "+Date(row.getLong("next")))
-            button("Stop following") { a.news.edit().remove(key).commit(); show() }
+            button("Stop following") {
+                val address=row.getString("address")
+                work({
+                    check(a.news.edit().remove(key).commit())
+                    ResearchCatalog(a).use { it.stop(address) }
+                    ResearchIntake.publish(a) { !Thread.currentThread().isInterrupted }
+                }) { show() }
+            }
         }
         button("Acquire due sources") {
             work({ check(ResearchResources.admit(this)); OfficialAcquisition(a).poll { ResearchResources.admit(this) } }) { show() }
