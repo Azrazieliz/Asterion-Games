@@ -28,7 +28,16 @@ object UiTreePerception {
                     if (!node.isPassword && node.isVisibleToUser && title != null && title.length <= 150) {
                         val box = Rect()
                         node.getBoundsInScreen(box)
-                        if (!box.isEmpty) labels.add(SeenText(title, box))
+                        if (!box.isEmpty) {
+                            val role=when {
+                                !node.isEnabled -> ElementRole.DISABLED
+                                node.isEditable -> ElementRole.INPUT
+                                node.isClickable || node.isLongClickable -> ElementRole.CONTROL
+                                node.isScrollable -> ElementRole.SCROLL
+                                else -> ElementRole.CONTENT
+                            }
+                            labels.add(SeenText(title,box,role=role))
+                        }
                     }
                     for (i in 0 until minOf(node.childCount, 350 - seen - nodes.size)) {
                         val child = node.getChild(i)

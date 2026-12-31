@@ -183,6 +183,7 @@ class GamesWorkspace:Activity() {
         }
     }
     private fun gameplay(a:AccountState) {
+        button("Target strategy") { startActivity(Intent(this,PursuitActivity::class.java).putExtra("profile",profile.id).putExtra("scope",a.scope)) }
         text(SessionStatus.description(this))
         button("Give an instruction") {
             dialog("Instruction · "+profile.title,hint="Enable events, schedule daily at 07:00, 周回を有効にして") { input ->

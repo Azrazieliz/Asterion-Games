@@ -39,7 +39,8 @@ internal object TacticalInput {
         val label=GameKnowledge.normalize(step.getString("action"))
         val flow=step.optString("control","TAP")
         fun locate(f:LiveFrame,text:String):Rect?=f.texts.filter { !it.disputed && GameKnowledge.normalize(it.label)==text &&
-            !it.bounds.isEmpty && allowed(game,f,text,it.bounds) }.singleOrNull()?.bounds
+            !it.bounds.isEmpty && it.role!=ElementRole.DISABLED &&
+            f.clearAt(it.bounds.exactCenterX()/f.width,it.bounds.exactCenterY()/f.height) && allowed(game,f,text,it.bounds) }.singleOrNull()?.bounds
         val current=locate(frame,label)?:return null
         val previous=locate(old,label)?:return null
         if(frame.width!=old.width || frame.height!=old.height) return null

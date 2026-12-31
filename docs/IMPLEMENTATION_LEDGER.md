@@ -41,6 +41,8 @@ Work only on `work/games-native-implementation-20261213`. Fetch this ref before 
 
 - Models now open from Codex or Laboratory, with structured editing, recoverable drafts, dependency inspection, result plots and trace replay. Combined host verification passed 106 tests in 21 suites. A further Android 15 host workflow passed creation, recreation, editing, paired evaluation and replay through the controls after fixing number display. The Android 11 software emulator accepted both APKs. Instrumentation has not run yet.
 
+- Live scene geometry, counter pairing, countdown detection and persistent transition evidence now feed route selection. Target strategy composes approved operations with quantities, expressions, recovery, deadlines and limits. It checks consumption against live measurements, holds unproven results and can defer with an alarm. Four held-out JVM scenarios and an Android 15 host session passed, including large anonymous chains, a changed yield, alternate navigation, shifted controls, replanning and repeated proof. Graphical layout alone cannot authorize an unknown action. Search remains resource bounded. Single-screen live confirmation, projection coverage and cross-screen discovery need extension. Android 11 guest testing remains separate.
+
 ## Open work and continuation
 
 1. Verify native invocation, sensors, power management and authorized gestures on Android. Compare signer fingerprints before any future upgrade.

@@ -144,7 +144,10 @@ internal class AccountState(val context:Context,val game:GameProfile) {
     }
 }
 
-internal class SemanticSession(private val account:AccountState) {
+internal class SemanticSession(private val account:AccountState,private val world:WorldEvidence?=null) {
+    private var initialFacts=JSONObject()
+    private var initialScene=""
+    val inProgress get()=prior?.takeIf { pending!=null || awaitingResult }
     private val game=account.game
     private var previous:LiveFrame?=null
     private val lastIcons=mutableMapOf<String,Pair<Long,android.graphics.Rect>>()
@@ -164,7 +167,8 @@ internal class SemanticSession(private val account:AccountState) {
         }
         val record = obj("session" to session,"operation" to op.getString("id"),
             "pin" to digest(op.toString()),"at" to sentAt,"step" to step,
-            "balance" to preBalance?.stock, "energy" to preBalance?.energy, "route" to JSONArray(trail))
+            "balance" to preBalance?.stock, "energy" to preBalance?.energy, "route" to JSONArray(trail),
+            "initialFacts" to initialFacts,"initialScene" to initialScene)
         check(edit.putString(continuityKey, record.toString()).commit())
     }
     private fun clearCheckpoint() {
@@ -179,6 +183,8 @@ internal class SemanticSession(private val account:AccountState) {
         if(saved.optString("pin")!=digest(op.toString()) || account.proofKey(op,saved.getLong("at"))!=account.proofKey(op,now)) return
         sentAt=saved.getLong("at")
         if(now-sentAt !in 0..saved.getJSONObject("step").optLong("timeoutMs",15000L)) return
+        initialFacts=saved.optJSONObject("initialFacts")?:JSONObject()
+        initialScene=saved.optString("initialScene")
         pending=saved.getJSONObject("step")
         trail.addAll(saved.rows("route"))
         if (saved.has("balance") && saved.has("energy"))
@@ -217,12 +223,14 @@ internal class SemanticSession(private val account:AccountState) {
         account.save("experience.$now.$id",record)
         account.save("path.$id",record)
     }
-    fun next(frame:LiveFrame,op:JSONObject):LiveInput? {
+    fun next(frame:LiveFrame,op:JSONObject,terminalAllowed:()->Boolean={true}):LiveInput? {
+        if(frame.conflictingCount || frame.transitioning) return null
         val now=frame.time
         val old=previous
         previous=frame
         val labels=frame.textValues()
-        fun visible(text:String)=GameKnowledge.normalize(text) in labels
+        fun visible(text:String)=frame.texts.any { !it.disputed && GameKnowledge.normalize(it.label)==GameKnowledge.normalize(text) &&
+            (frame.modal==null || frame.clearAt(it.bounds.exactCenterX()/frame.width,it.bounds.exactCenterY()/frame.height)) }
         if(prior?.toString()!=op.toString()) {
             trail.clear(); pending=null; proofAt=0; preBalance=null; prior=op; awaitingResult=false
             recover(op,now)
@@ -288,6 +296,9 @@ internal class SemanticSession(private val account:AccountState) {
                         .remove(continuityKey).commit())
                     awaitingResult = false
                 }
+                if(initialScene.isNotBlank() && initialFacts.length()>0 && world!=null)
+                    WorldEvidence.measured(account,op,initialFacts,JSONObject(world.direct),now,initialScene)
+                initialFacts=JSONObject()
                 if (account.resolved(op, now)) overlapping(op,receipt,now)
                 trail.forEach { record(op,it,true,now) }
                 val status = if (account.resolved(op, now)) "verified" else "harvest recorded, target pending"
@@ -316,9 +327,11 @@ internal class SemanticSession(private val account:AccountState) {
         op.optJSONObject("trial")?.let { trial ->
             if(trail.isEmpty() && (!MechanicInquiry.matches(trial,frame) || !MechanicInquiry.matches(trial,old))) return null
         }
-        for(candidate in StrategicPlanner.order(account,op,labels).sortedByDescending {
+        val ordered=StrategicPlanner.order(account,op,labels).sortedByDescending {
             account.read("path."+transition(op,it)).optBoolean("admitted")
-        }) {
+        }
+        val candidates=world?.order(ordered,setOf(SceneFacts.normalize(op.getString("proof"))))?:ordered
+        for(candidate in candidates) {
             val key=transition(op,candidate)
             if(key in rejected || trail.any { transition(op,it)==key } || !visible(candidate.getString("screen")) ||
                 visible(candidate.getString("after")) || !candidate.words("requires").all(::visible)) continue
@@ -334,12 +347,18 @@ internal class SemanticSession(private val account:AccountState) {
                 if(previousHit.first!=old.time || !android.graphics.Rect.intersects(hit,previousHit.second) ||
                     frame.texts.any { android.graphics.Rect.intersects(it.bounds,hit) } ||
                     Movement.latest?.moving(hit,frame)==true) return@run null
+                if(!frame.clearAt(hit.exactCenterX()/frame.width,hit.exactCenterY()/frame.height)) return@run null
                 LiveInput.from(GameAction.Tap(hit.exactCenterX()/frame.width,hit.exactCenterY()/frame.height))
             } ?:continue
             val (x, y) = action.start
             witnesses[key]=obj("id" to digest("$session:$key:$now"),"source" to session,
                 "before" to JSONArray().put(Mastery.visible(candidate.getString("screen"))),
                 "action" to obj("select" to label))
+            if(candidate.optBoolean("final") && !terminalAllowed()) return null
+            if(candidate.optBoolean("final") && world!=null) {
+                initialFacts=JSONObject(world.direct)
+                initialScene=world.currentId.orEmpty()
+            }
             sentAt=now
             pending=candidate
             awaitingResult=true

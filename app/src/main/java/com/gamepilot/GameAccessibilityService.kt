@@ -19,6 +19,11 @@ class GameAccessibilityService : AccessibilityService() {
     private val queue = ArrayDeque<GameProfile>()
     private lateinit var brain: Brain
     private var semantic:SemanticSession?=null
+    private var world:WorldEvidence?=null
+    private val planning=java.util.concurrent.Executors.newSingleThreadExecutor()
+    private var pursuit:PursuitSession?=null
+    private fun closePursuit() { pursuit?.close(); pursuit=null; world=null; dispatchFrame=null; semantic=null }
+    private var dispatchFrame:LiveFrame?=null
     private val obligations=mutableMapOf<String,org.json.JSONObject>()
     private var operationStarted=false
     private var foregroundSince=0L
@@ -108,6 +113,7 @@ class GameAccessibilityService : AccessibilityService() {
     override fun onDestroy() {
         stopAll()
         if (::brain.isInitialized) brain.close()
+        planning.shutdownNow()
         if (instance===this) instance=null
         super.onDestroy()
     }
@@ -116,6 +122,7 @@ class GameAccessibilityService : AccessibilityService() {
         queue.removeAll { it.id==gameId }
         if(active?.id!=gameId) return
         generation++
+        closePursuit()
         active=null
         playing=false
         isDispatching=false
@@ -158,6 +165,7 @@ class GameAccessibilityService : AccessibilityService() {
         if (cancelPending)
             SessionStatus.set(this,-1,"",SessionStatus.Stage.IDLE)
         generation++
+        closePursuit()
         main.removeCallbacksAndMessages(null)
         queue.clear()
         active = null
@@ -192,15 +200,29 @@ class GameAccessibilityService : AccessibilityService() {
         val account=AccountState(this,p)
         if(account.held || account.maintenance(System.currentTimeMillis())) { startNext(); return }
         obligations.clear()
-        account.pending(System.currentTimeMillis()).forEach { obligations[account.proofKey(it,System.currentTimeMillis())]=it }
-        operationStarted=obligations.isNotEmpty()
+        val focused=Pursuit.active(account)
+        if(!focused) account.pending(System.currentTimeMillis()).forEach { obligations[account.proofKey(it,System.currentTimeMillis())]=it }
+        operationStarted=focused || obligations.isNotEmpty()
         if (!operationStarted && activeGoals(this,p).isEmpty()) {
             if(ScheduledJobs.eventOnly(this,p)) ScheduledJobs.cancel(this,p.id)
             Events.record(this,"No authorized objectives for ${p.title}")
             startNext()
             return
         }
-        semantic=SemanticSession(account)
+        world=runCatching { WorldEvidence(account) }.getOrElse {
+            Events.record(this,"Stored interface model unavailable. Input held for review.")
+            ScheduledJobs.finished(this,p,false)
+            main.post { startNext() }
+            return
+        }
+        dispatchFrame=null
+        semantic=SemanticSession(account,world)
+        pursuit=if(focused) runCatching { PursuitSession(account,requireNotNull(world),planning) }.getOrElse {
+            Events.record(this,"Strategy unavailable. Review target conditions.")
+            closePursuit()
+            main.post { startNext() }
+            return
+        } else null
         if (FailureRecoveryLab.held(this,p.id)) {
             Events.record(this,"${p.title}: review hold, game launch skipped until user clears failed procedure")
             startNext()
@@ -235,7 +257,7 @@ class GameAccessibilityService : AccessibilityService() {
             "Launching and reading game")
         sessionStartedAt = System.currentTimeMillis()
         sessionAccount = GameAccounts.current(this, p).playerId ?: "local-unverified:${p.id}"
-        val trackingGoals = activeGoals(this,p).filter { it.enabled }
+        val trackingGoals = if(focused) emptyList() else activeGoals(this,p).filter { it.enabled }
         sessionObjectiveSignature = trackingGoals.joinToString("|") { "${it.id}:${it.targetRuns}" }
         val ledger = GoalLedger(this)
         startGoalCounts = trackingGoals.associate { it.id to ledger.read(p.id,it).verifiedRuns }
@@ -282,8 +304,9 @@ class GameAccessibilityService : AccessibilityService() {
             val hasObjectives = activeGoals(this,game).isNotEmpty() || operationStarted
             val context=AccountState(this,game)
             val now=System.currentTimeMillis()
-            val completed=sameInstallation(game) && GameAccounts.ready(this,game) && !context.held && hasObjectives && brain.complete(game) && context.pending(now).isEmpty() &&
-                obligations.all { (key,op) -> context.store.contains(key) && context.resolved(op,now) }
+            val done=pursuit?.confirmed ?: (hasObjectives && brain.complete(game) && context.pending(now).isEmpty() &&
+                obligations.all { (key,op) -> context.store.contains(key) && context.resolved(op,now) })
+            val completed=sameInstallation(game) && GameAccounts.ready(this,game) && !context.held && done
             ScheduledJobs.finished(this, game, completed)
             SessionStatus.set(this,game.id,game.title,
                 if (completed)
@@ -303,6 +326,7 @@ class GameAccessibilityService : AccessibilityService() {
                 StrategyExperiment.record(this, result)
             }
         }
+        closePursuit()
         active = null
         playing=false
         lastAction = null
@@ -385,7 +409,7 @@ class GameAccessibilityService : AccessibilityService() {
             else null
         val frame=LiveUnderstanding.fuse(visual,UiTreePerception.snapshot(rootInActiveWindow,resources.displayMetrics,p.packageName))
         if (frame?.conflictingCount == true) GameAccounts.observe(this, p, frame)
-        if (frame == null || frame.conflictingCount || System.currentTimeMillis() - frame.time !in 0..3_000) {
+        if (frame == null || frame.transitioning || frame.conflictingCount || System.currentTimeMillis() - frame.time !in 0..3_000) {
             if (missingFramesSince == 0L) {
                 missingFramesSince = System.currentTimeMillis()
                 Events.record(this, if (frame?.conflictingCount == true)
@@ -405,6 +429,8 @@ class GameAccessibilityService : AccessibilityService() {
         if (!identify(p,frame,id) { adapt(p,id) }) return
         val account = AccountState(this, p)
         if (account.held || account.maintenance(frame.time)) { finish(id); return }
+        dispatchFrame=frame
+        world?.observe(frame)
         val previous = lastAction
         val before = lastBefore
         if (previous != null && before != null) brain.learn(p, previous, before, frame)
@@ -416,7 +442,45 @@ class GameAccessibilityService : AccessibilityService() {
         }
         bulletins.observe(account,frame)
         if(account.maintenance(frame.time) || account.held) { finish(id); return }
-        val objective=account.pending(frame.time).firstOrNull()
+        val pending=account.pending(frame.time)
+        val activeOperation=semantic?.inProgress
+        val focus=pursuit
+        val objective=when {
+            activeOperation!=null -> pending.singleOrNull { it.toString()==activeOperation.toString() }
+                ?:run { finish(id); return }
+            focus==null -> pending.firstOrNull()
+            else -> {
+                val decision=try { focus.select(frame.time,pending) } catch(e:Exception) {
+                    Events.record(this,"Planning failed · "+(e.cause?.message?:e.message?:e.javaClass.simpleName))
+                    finish(id); return
+                }
+                when(decision) {
+                    is PursuitSession.Decision.Stop -> {
+                        Events.record(this,p.title+" · "+decision.reason)
+                        decision.retryAt?.let { due ->
+                            runCatching { PursuitWake.arm(account,due) }.onFailure { Events.record(this,"Android deferred the retry alarm") }
+                        }
+                        finish(id); return
+                    }
+                    is PursuitSession.Decision.Wait -> {
+                        val inspect=if(p.gameId !in setOf(22,26) && !GameKnowledge.screenUnsafe(frame) &&
+                            frame.textValues().none(AccountState::unsafe)) world?.inspect(frame,decision.seek) else null
+                        if(inspect==null) main.postDelayed({ adapt(p,id) },550)
+                        else {
+                            isDispatching=true
+                            dispatch(GameAction.Tap(inspect.x,inspect.y)) { worked ->
+                                if(id!=generation) return@dispatch
+                                isDispatching=false
+                                if(worked) world?.issued(inspect.label,lastGestureAt)
+                                main.postDelayed({ adapt(p,id) },800)
+                            }
+                        }
+                        return
+                    }
+                    is PursuitSession.Decision.Use -> decision.op
+                }
+            }
+        }
         if(semantic?.canYield==true && objective?.optString("mode")!="EVENTS" &&
             queue.any { other -> AccountState(this,other).pending(frame.time).any { it.optString("mode")=="EVENTS" } } &&
             (objective?.optString("mode")=="FARM" || (objective==null && activeGoals(this,p).all {
@@ -430,7 +494,9 @@ class GameAccessibilityService : AccessibilityService() {
         if(objective!=null) {
             obligations[account.proofKey(objective,frame.time)]=objective
             operationStarted=true
-            val action=semantic?.next(frame,objective)
+            val previousCommit=semantic?.inProgress!=null
+            val action=semantic?.next(frame,objective) { focus?.permits(objective,frame.time)?:true }
+            if(focus!=null && previousCommit && semantic?.canYield==true) focus.invalidate()
             if(action==null) {
                 if(noCandidatesSince==0L) noCandidatesSince=frame.time
                 if(frame.time-noCandidatesSince>90000L) {
@@ -449,7 +515,11 @@ class GameAccessibilityService : AccessibilityService() {
             dispatch(action) { accepted ->
                 if(id==generation) {
                     isDispatching=false
-                    if(accepted) main.postDelayed({ adapt(p,id) },550) else finish(id)
+                    if(accepted) {
+                        val label=account.read("lastAction").optJSONObject("step")?.optString("action")
+                        if(label!=null) world?.issued(label,lastGestureAt)
+                        main.postDelayed({ adapt(p,id) },550)
+                    } else finish(id)
                 }
             }
             return
@@ -474,13 +544,15 @@ class GameAccessibilityService : AccessibilityService() {
                             seen.bounds.centerX().toFloat() / frame.width,
                             seen.bounds.centerY().toFloat() / frame.height)
                     }
-                val inspect = SafeExploration.select(hints, attempted)
+                val desired=activeGoals(this,p).flatMap { GameKnowledge.candidates(p,it) }.map(SceneFacts::normalize).toSet()
+                val inspect = world?.inspect(frame,desired) ?: SafeExploration.select(hints, attempted)
                 if (inspect != null) {
                     exploredScenes.add("$scene:${GameKnowledge.normalize(inspect.label)}")
                     isDispatching = true
                     dispatch(GameAction.Tap(inspect.x,inspect.y)) { worked ->
                         isDispatching = false
                         if (id != generation) return@dispatch
+                        if(worked) world?.issued(inspect.label,lastGestureAt)
                         EpisodeJournal(this).use { it.record(p.id, "exploration",
                             if(worked) "READ_ONLY_INSPECTION" else "INSPECTION_FAILED",
                             frame, inspect.label,
@@ -510,6 +582,7 @@ class GameAccessibilityService : AccessibilityService() {
                 brain.unresolved(p, "Gesture dispatch failed")
                 finish(id)
             } else {
+                world?.issued(choice.label,lastGestureAt)
                 brain.actionSent(p, choice)
                 main.postDelayed({ adapt(p, id) }, 1_200)
             }
@@ -534,6 +607,8 @@ class GameAccessibilityService : AccessibilityService() {
                 main.postDelayed({ scripted(p,index,id) },300)
                 return
             }
+            dispatchFrame=observation
+            if(observation!=null) lastFrameTime=observation.time
             if (observation != null && !identify(p,observation,id) { scripted(p,index,id) }) return
             if(AccountState(this,p).held || observation==null || observation.conflictingCount || observation.texts.any { it.disputed } || TacticalInput.protectedScene(p.gameId,observation) || observation.texts.isEmpty() || observation.textValues().any(AccountState::unsafe) ||
                 ShoujoKaisenResources.needsStructuredResourceDecision(p.gameId,observation.textValues())) { finish(id); return }
@@ -584,6 +659,11 @@ class GameAccessibilityService : AccessibilityService() {
             (lastFrameTime>0 && lastFrameTime<foregroundSince) ||
             (target.adaptive && System.currentTimeMillis()-lastFrameTime !in 0..3000)) {
             done(false); return
+        }
+        val observed=dispatchFrame
+        if(observed!=null) {
+            val points=if(action is LiveInput.Gesture) action.contacts.flatMap { listOf(it.from,it.to) } else listOf(action.start)
+            if(observed.time!=lastFrameTime || !points.all { observed.clearAt(it.x,it.y) }) { done(false); return }
         }
         val dispatchGeneration = generation
         if (action is LiveInput.Accessible) {

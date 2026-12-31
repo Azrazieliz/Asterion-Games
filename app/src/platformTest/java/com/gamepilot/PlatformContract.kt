@@ -8,6 +8,7 @@ import android.graphics.Rect
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.*
 import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Test
 import java.io.File
 import java.util.UUID
@@ -154,4 +155,73 @@ abstract class PlatformContract {
         }
     }
 
+    @Test fun liveTwoStagePursuitReplansAfterUnexpectedYieldAndRequiresFreshEvidence() {
+        val game=GameProfile(925,"Synthetic","org.example.kites",7,20,false,emptyList())
+        Profiles.save(context,listOf(game))
+        val account=AccountState(context,game)
+        fun route(id:String,action:String,proof:String,output:String,yield:Int,need:Int=0,priority:Int=0) {
+            val conditions=if(need==0) JSONObject() else obj("silk" to need)
+            account.authorize(obj("id" to id,"cycle" to "once","mode" to "DAILIES","proof" to proof,
+                "priority" to priority,"dynamics" to obj("outputs" to obj(output to yield),"minimum" to conditions),
+                "steps" to JSONArray().put(obj("screen" to "Dock","action" to action,"after" to proof,"final" to true))))
+        }
+        route("A","Weave","Spun","silk",3)
+        route("B","Untangle","Loose","silk",2)
+        route("C","Raise","Airborne","altitude",1,3)
+        route("unrelated","Paint","Done","pigment",7,priority=100)
+        val objective=Pursuit(listOf(WorldPlanner.Goal("altitude",WorldPlanner.Range(1))))
+        objective.store(account,true)
+        var at=System.currentTimeMillis()
+        val atlas=WorldEvidence(account)
+        val executor=java.util.concurrent.Executors.newSingleThreadExecutor()
+        val controller=PursuitSession(account,atlas,executor)
+        val session=SemanticSession(account,atlas)
+        fun frame(silk:Int,alt:Int,extra:String="",shift:Int=0):LiveFrame {
+            at+=700
+            val rows=listOf("Dock","Weave","Untangle","Raise","Paint","Silk: $silk","Altitude: $alt","Pigment: 0",extra)
+                .filter { it.isNotBlank() }.mapIndexed { i,text -> SeenText(text,Rect(20+shift,10+40*i,155+shift,34+40*i)) }
+            return LiveFrame(at,400,700,IntArray(96),rows).also(atlas::observe)
+        }
+        fun select():PursuitSession.Decision {
+            val end=System.nanoTime()+20_000_000_000L
+            while(System.nanoTime()<end) {
+                val d=controller.select(at,account.pending(at))
+                if(d !is PursuitSession.Decision.Wait || d.reason!="Planning") return d
+                java.util.concurrent.locks.LockSupport.parkNanos(8_000_000L)
+            }
+            error("Search did not return")
+        }
+        fun execute(expected:String,silk:Int,newSilk:Int,newAltitude:Int,proof:String) {
+            val next=select() as PursuitSession.Decision.Use
+            val op=next.op
+            assertEquals(expected,op.getString("id"))
+            assertNull(session.next(frame(silk,0),op) { controller.permits(op,at) })
+            val moved=frame(silk,0,shift=170)
+            assertNull(session.next(moved,op) { controller.permits(op,at) })
+            val stable=frame(silk,0,shift=170)
+            val action=session.next(stable,op) { controller.permits(op,at) }
+            assertNotNull(action)
+            assertTrue(action!!.start.x>.45f)
+            atlas.issued(op.rows("steps").single().getString("action"),at)
+            assertFalse(account.store.contains(account.proofKey(op,at)))
+            assertNull(session.next(frame(newSilk,newAltitude,proof),op))
+            assertFalse(account.store.contains(account.proofKey(op,at)))
+            assertNull(session.next(frame(newSilk,newAltitude,proof),op))
+            assertTrue(account.store.contains(account.proofKey(op,at)))
+            controller.invalidate()
+        }
+        try {
+            frame(0,0); frame(0,0)
+            execute("A",0,1,0,"Spun")
+            assertFalse(controller.confirmed)
+            execute("B",1,3,0,"Loose")
+            execute("C",3,3,1,"Airborne")
+            assertTrue(select() is PursuitSession.Decision.Stop)
+            assertTrue(controller.confirmed)
+            assertEquals(1L,account.read("pursuit.outcome").getJSONObject("measurements").getLong("altitude"))
+            assertFalse(account.store.contains("proof.unrelated.once"))
+            assertFalse(WorldEvidence(AccountState(context,game)).steady.isNotEmpty())
+            assertFalse(Pursuit.active(AccountState(context,game.copy(packageName="org.example.another"))))
+        } finally { controller.close(); executor.shutdownNow() }
+    }
 }

@@ -58,7 +58,7 @@ object Scheduler {
             Events.record(context, "${p.title}: exact alarm denied, fallback inexact")
         }
     }
-    fun all(context: Context) { Profiles.all(context).forEach { schedule(context, it) }; Opportunity.restore(context) }
+    fun all(context: Context) { Profiles.all(context).forEach { schedule(context, it); PursuitWake.restore(AccountState(context,it)) }; Opportunity.restore(context) }
     fun cancelAll(context: Context) {
         alarms(context).edit().clear().commit()
         val manager = context.getSystemService(AlarmManager::class.java)

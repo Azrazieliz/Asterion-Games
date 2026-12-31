@@ -78,7 +78,10 @@ object ScheduledJobs {
         val now = System.currentTimeMillis()
         return read(context).orEmpty().sortedBy { it.queuedAt }.mapNotNull { job ->
             val game = profiles[job.game] ?: return@mapNotNull null
-            game.takeIf { it.packageName.isNotBlank() && job.ready(identity(context, it), now, ignoreCooldown) }
+            game.takeIf {
+                it.packageName.isNotBlank() && job.ready(identity(context,it),now,ignoreCooldown) &&
+                    (job.eventOnly || PursuitWake.due(AccountState(context,it),now)==null)
+            }
         }.distinctBy { it.id }
     }
 

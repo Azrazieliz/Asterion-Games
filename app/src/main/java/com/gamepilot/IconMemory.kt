@@ -12,17 +12,18 @@ import kotlin.math.roundToInt
 /** A color/gradient descriptor of a single identified live control. No frame persistence. */
 internal object IconMemory {
     private const val side=6
-    private data class Grid(val at:Long,val width:Int,val height:Int,val rgb:IntArray)
+    data class Grid(val at:Long,val width:Int,val height:Int,val rgb:IntArray)
     @Volatile private var live:Grid?=null
     fun clear() { live=null }
-    fun capture(bitmap:Bitmap,time:Long) {
+    fun use(grid:Grid) { live=grid }
+    fun capture(bitmap:Bitmap,time:Long):Grid {
         val w=min(bitmap.width,240)
-        val h=max(1,(bitmap.height.toLong()*w/bitmap.width).toInt())
+        val h=(bitmap.height.toLong()*w/bitmap.width).toInt().coerceIn(1,768)
         val reduced=Bitmap.createScaledBitmap(bitmap,w,h,true)
         val colors=IntArray(w*h)
         reduced.getPixels(colors,0,w,0,0,w,h)
-        live=Grid(time,w,h,colors)
         if(reduced!==bitmap) reduced.recycle()
+        return Grid(time,w,h,colors)
     }
     private fun descriptor(grid:Grid,cx:Int,cy:Int,w:Int,h:Int,vector:IntArray):Boolean {
         val left=cx-w/2

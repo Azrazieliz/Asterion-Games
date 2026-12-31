@@ -61,9 +61,13 @@ internal object LiveUnderstanding {
             SpatialEvidence.Observation(text.label, SpatialEvidence.Box(box.left,box.top,box.right,box.bottom))
         }
         val fused = SpatialEvidence.fuse(frame.width, frame.height, readings)
+        val indexed=frame.texts.indices.groupBy { readings[it].key }
         val lines = fused.lines.map {
             val b = it.box
-            SeenText(it.label, Rect(b.x0,b.y0,b.x1,b.y1), b in fused.ambiguous)
+            val same=indexed[it.key].orEmpty().filter { i -> readings[i].box.overlap(b)>=.60 }.map(frame.texts::get)
+            val role=if(same.any { t -> t.role==ElementRole.DISABLED }) ElementRole.DISABLED else
+                same.firstOrNull { t -> t.role!=ElementRole.UNKNOWN }?.role?:ElementRole.UNKNOWN
+            SeenText(it.label,Rect(b.x0,b.y0,b.x1,b.y1),b in fused.ambiguous || same.any { t-> t.disputed },role)
         }
         return frame.copy(texts = lines, conflictingCount = frame.conflictingCount || fused.conflictingCount)
     }
@@ -79,7 +83,7 @@ internal object LiveUnderstanding {
         val combined=visual.texts.toMutableList()
         tree.texts.forEach { node ->
             val rect=node.bounds.let { Rect((it.left*sx).toInt(),(it.top*sy).toInt(),(it.right*sx).toInt(),(it.bottom*sy).toInt()) }
-            combined.add(SeenText(node.label,rect))
+            combined.add(node.copy(bounds=rect))
         }
         return reconcile(visual.copy(texts=combined))
     }

@@ -8,15 +8,24 @@ import kotlin.math.ln
 import kotlin.math.sqrt
 
 /** Live transient frame descriptors only: no screenshot navigation or stored bitmap history. */
-data class SeenText(val label: String, val bounds: Rect, val disputed: Boolean = false)
+enum class ElementRole { UNKNOWN, CONTROL, DISABLED, SCROLL, INPUT, CONTENT }
+data class SeenText(val label:String,val bounds:Rect,val disputed:Boolean=false,val role:ElementRole=ElementRole.UNKNOWN)
 data class LiveFrame(
     val time: Long,
     val width: Int,
     val height: Int,
     val tiles: IntArray,
     val texts: List<SeenText>,
-    val conflictingCount: Boolean = false
+    val conflictingCount: Boolean = false,
+    val structure:VisualStructure?=null,
+    val modal:VisualStructure.Region?=null,
+    val transitioning:Boolean=false
 ) {
+    fun clearAt(x:Float,y:Float):Boolean {
+        if(transitioning || x !in 0f..1f || y !in 0f..1f || x==1f || y==1f) return false
+        if(modal!=null && structure!=null && !modal.contains((x*structure.width).toInt(),(y*structure.height).toInt())) return false
+        return texts.none { (it.disputed || it.role==ElementRole.DISABLED) && it.bounds.contains((x*width).toInt(),(y*height).toInt()) }
+    }
     fun sceneKey(): String {
         val tileKey = tiles.filterIndexed { i, _ -> i % 3 == 0 }
             .joinToString("") { (it / 48).coerceIn(0, 5).toString() }
@@ -32,10 +41,22 @@ object VisionBus {
     @Volatile var generation = 0L
         private set
 
-    @Synchronized internal fun publish(version: Long, frame: LiveFrame, bitmap: android.graphics.Bitmap) {
-        if (version != generation || frame.time <= (latest?.time ?: 0L)) return
-        IconMemory.capture(bitmap, frame.time)
-        latest = frame
+    internal fun publish(version: Long, frame: LiveFrame, bitmap: android.graphics.Bitmap) {
+        if(version!=generation) return
+        val grid=IconMemory.capture(bitmap,frame.time)
+        val shape=LayoutAnalysis.extract(grid.width,grid.height,grid.rgb)
+        synchronized(this) {
+            val old=latest
+            if (version != generation || frame.time <= (old?.time ?: 0L)) return
+            val previous=old?.structure?.takeIf { frame.time-old.time in 1..3500 }
+            val change=previous?.let { shape.difference(it) }?:0.0
+            val modal=previous?.let { shape.modalSince(it) } ?: old?.modal?.let { panel ->
+                shape.regions.firstOrNull { it.kind==VisualStructure.Kind.PANEL && abs(it.left-panel.left)+abs(it.right-panel.right)+
+                    abs(it.top-panel.top)+abs(it.bottom-panel.bottom)<=6 && abs(it.density-panel.density)<18 }
+            }
+            IconMemory.use(grid)
+            latest=frame.copy(structure=shape,modal=modal,transitioning=change>.52)
+        }
     }
 
     @Synchronized fun reset() {
@@ -118,7 +139,8 @@ class Brain(private val context: Context): AutoCloseable {
         if (game.id != proof.gameId) { pending = null; return false }
         if (frame.time <= proof.observedTime) return true
         val values = frame.textValues()
-        val stillPresent = values.any { it == proof.label && GameKnowledge.explicitSuccess(game.gameId, proof.goal, it) }
+        val stillPresent = frame.texts.any { !it.disputed && GameKnowledge.normalize(it.label)==proof.label &&
+            GameKnowledge.explicitSuccess(game.gameId, proof.goal, proof.label) }
         if (stillPresent && frame.time - proof.observedTime < 10_000L) {
             ledger.verify(game.id, proof.goal, proof.label)
             FailureRecoveryLab.clear(context,game.id)
@@ -233,7 +255,7 @@ class Brain(private val context: Context): AutoCloseable {
                 if (strength <= 0) return@forEach
                 val x = seen.bounds.centerX().toFloat() / frame.width
                 val y = seen.bounds.centerY().toFloat() / frame.height
-                if (x !in 0f..1f || y !in 0f..1f) return@forEach
+                if (!frame.clearAt(x,y)) return@forEach
                 if(Movement.latest?.moving(seen.bounds,frame)==true) return@forEach
                 val label = "ocr:$word"
                 val key = fingerprint(memoryId, goal, scene, label)
@@ -247,6 +269,7 @@ class Brain(private val context: Context): AutoCloseable {
             val remembered = graph.recommend(game, goal, scene)
             val rememberedTarget=remembered?.let { edge -> frame.texts.singleOrNull { seen ->
                 !seen.disputed && GameKnowledge.normalize(seen.label)==edge.label.removePrefix("ocr:") && !seen.bounds.isEmpty &&
+                    frame.clearAt(seen.bounds.exactCenterX()/frame.width,seen.bounds.exactCenterY()/frame.height) &&
                     Movement.latest?.moving(seen.bounds,frame)!=true
             }}
             if (!resourceSensitiveScreen && !TacticalInput.protectedScene(game.gameId,frame) && remembered != null &&
@@ -278,7 +301,7 @@ class Brain(private val context: Context): AutoCloseable {
                 val label = "configured:$index"
                 val key = fingerprint(memoryId, goal, scene, label)
                 val attempts = currentAttempts[key] ?: 0
-                if (attempts < 2) all.add(Candidate(Choice(tap, key, scene, goal, label),
+                if (attempts < 2 && frame.clearAt(tap.x,tap.y)) all.add(Candidate(Choice(tap, key, scene, goal, label),
                     priority + recordedScore(key) - attempts * 2.0))
             }
         }
