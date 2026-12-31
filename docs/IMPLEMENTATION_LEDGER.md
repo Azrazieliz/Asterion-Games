@@ -39,6 +39,8 @@ Work only on `work/games-native-implementation-20261213`. Fetch this ref before 
 
 - The MECHANISM domain validates definitions at import and publication. Source-bound simulation receipts preserve the exact definition, parameters, seed and outcome distribution for checked replay. On Linux run `python3 native/build_host.py` then `gradle -PgamesHostTests=true :app:testDebugUnitTest` with the normal Android dependencies configured. Six Android 15 Robolectric tests passed with native SQLite and pinned host Control JNI. They covered v1 migrations, workspace navigation, spatial conflicts, transactional Codex batches, compilation, combat and replay including stale edits and tampered results. This does not verify Android ABI, Keystore or a real device.
 
+- Models now open from Codex or Laboratory, with structured editing, recoverable drafts, dependency inspection, result plots and trace replay. Combined host verification passed 106 tests in 21 suites. A further Android 15 host workflow passed creation, recreation, editing, paired evaluation and replay through the controls after fixing number display. The Android 11 software emulator accepted both APKs. Instrumentation has not run yet.
+
 ## Open work and continuation
 
 1. Verify native invocation, sensors, power management and authorized gestures on Android. Compare signer fingerprints before any future upgrade.

@@ -556,6 +556,9 @@ class GamesWorkspace:Activity() {
             })
             text("${authority.name.lowercase()} · ${row.getString("version")}")
             val data = row.getJSONObject("data")
+            if (domain == Domain.MECHANISM && authority in ProcessDocument.layers) {
+                button("Open in laboratory") { mechanics(account.edition,key,authority) }
+            }
             if (domain == Domain.ACTIVITY && authority == Authority.NORMALIZED && profile.id > 0) {
                 data.optJSONObject("route")?.let { template ->
                     button("Review activity before authorizing") {
@@ -706,7 +709,13 @@ class GamesWorkspace:Activity() {
             }
         }
     }
+    private fun mechanics(edition:Edition,key:String?=null,layer:Authority?=null) {
+        startActivity(Intent(this,MechanicsActivity::class.java).putExtra("editionId",edition.id)
+            .putExtra("editionServer",edition.server).putExtra("model",key).putExtra("layer",layer?.name))
+    }
+
     private fun lab(a:AccountState) {
+        button("Mechanics and experiments") { mechanics(a.edition) }
         button("Inspect native engine and resource receipts") { work({ Kernel.request("foundation.inspect") }) { text(it.toString(2)) } }
         button("Infer linear scaling from observations") {
             dialog("Input and output pairs, one per line",hint="x,y") { raw ->
